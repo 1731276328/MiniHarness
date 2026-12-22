@@ -110,7 +110,7 @@ async def test_jsonl_recorder_captures_full_run_and_renders_viewers(tmp_path: Pa
         ]
     )
 
-    registry = create_builtin_registry(ws, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS))
+    registry = create_builtin_registry(ws, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True))
     agent = Agent(
         model=model,
         registry=registry,
@@ -170,7 +170,7 @@ async def test_jsonl_recorder_captures_full_run_and_renders_viewers(tmp_path: Pa
 async def test_jsonl_recorder_records_failed_run_on_model_error(tmp_path: Path) -> None:
     recorder = JSONLTraceRecorder(output_dir=tmp_path / "traces")
     model = _ScriptedModel([ModelTimeoutError("timed out after 60s")])
-    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS))
+    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True))
     agent = Agent(
         model=model,
         registry=registry,

@@ -52,6 +52,30 @@ class DefaultErrorRecoveryPolicy:
             if key[0] == step:
                 del self._attempt_counts[key]
 
+    def export_state(self) -> dict[str, Any]:
+        """Export pacing and recovery telemetry for checkpoint persistence (H-05)."""
+        return {
+            "min_request_interval_seconds": self.min_request_interval_seconds,
+            "attempt_counts": {
+                f"{step}:{cat.value}": count
+                for (step, cat), count in self._attempt_counts.items()
+            },
+            "recovery_events": list(self.recovery_events),
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        """Restore pacing and recovery telemetry from a checkpoint snapshot (H-05)."""
+        self.min_request_interval_seconds = float(state.get("min_request_interval_seconds") or 0.0)
+        self._attempt_counts.clear()
+        for raw_key, count in (state.get("attempt_counts") or {}).items():
+            if ":" in str(raw_key):
+                step_s, cat_s = str(raw_key).split(":", 1)
+                try:
+                    self._attempt_counts[(int(step_s), ErrorCategory(cat_s))] = int(count)
+                except ValueError:
+                    pass
+        self.recovery_events = list(state.get("recovery_events") or [])
+
     async def pace_before_request(self) -> None:
         """Enforce adaptive pacing interval if a prior rate limit slowed down requests."""
         if self.min_request_interval_seconds > 0.0 and self._last_request_ts is not None:
@@ -177,17 +201,55 @@ class DefaultErrorRecoveryPolicy:
         self.recovery_events.append({"step": step, **decision})
         return decision
 
-    async def execute_model_call(self, step: int, call_coro_factory: Any) -> Any:
-        """Execute a model call with classified retry/backoff and adaptive pacing."""
+    async def execute_model_call(
+        self,
+        step: int,
+        call_coro_factory: Any,
+        *,
+        on_recovery_event: Any = None,
+    ) -> Any:
+        """Execute a model call with classified retry/backoff, pacing, and full Trace reporting (H-10)."""
         self.reset_step_attempts(step)
+        retries_done = 0
+        total_backoff_seconds = 0.0
+        last_category: str | None = None
+
         while True:
             await self.pace_before_request()
             try:
-                return await call_coro_factory()
+                result = await call_coro_factory()
+                if retries_done > 0 and on_recovery_event is not None:
+                    on_recovery_event(
+                        {
+                            "category": last_category or ErrorCategory.UNKNOWN.value,
+                            "action": RecoveryAction.RETRY_BACKOFF.value,
+                            "attempt": retries_done,
+                            "attempts": retries_done + 1,
+                            "total_retries": retries_done,
+                            "delay_seconds": 0.0,
+                            "total_backoff_seconds": round(total_backoff_seconds, 4),
+                            "pacing_interval_seconds": round(self.min_request_interval_seconds, 3),
+                            "outcome": "recovered",
+                            "message": f"Model call recovered successfully after {retries_done} retry attempt(s).",
+                        }
+                    )
+                return result
             except (ModelTimeoutError, ModelRateLimitError, ModelAPIError) as exc:
                 decision = await self.decide(step, exc)
-                if decision.get("retry"):
+                last_category = str(decision.get("category") or ErrorCategory.UNKNOWN.value)
+                will_retry = bool(decision.get("retry"))
+                event_payload = {
+                    **decision,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "outcome": "retrying" if will_retry else "exhausted",
+                }
+                if on_recovery_event is not None:
+                    on_recovery_event(event_payload)
+                if will_retry:
+                    retries_done += 1
                     delay = float(decision.get("delay_seconds") or 0.0)
+                    total_backoff_seconds += delay
                     if delay > 0.0:
                         await self._sleep(delay)
                     continue
@@ -202,6 +264,21 @@ class DefaultErrorRecoveryPolicy:
         """Enrich tool errors with actionable recovery instructions for the model."""
         err = result.error or "Tool execution failed."
         lower = err.lower()
+        failure_kind = (result.metadata or {}).get("failure_kind")
+
+        if failure_kind == "sandbox_denied" or "sandbox denied" in lower:
+            return (
+                f"{result.to_message_content()}\n"
+                "[Recovery Hint] The sandbox security policy blocked this operation "
+                "(e.g., network access, write outside workspace, or reading restricted paths). "
+                "Modify your command/code to stay strictly within the workspace without network access."
+            )
+        if failure_kind == "timeout":
+            return (
+                f"{result.to_message_content()}\n"
+                "[Recovery Hint] The process timed out. Optimize the code/command, avoid infinite loops, "
+                "or reduce work per invocation."
+            )
         if "not found" in lower:
             return (
                 f"[Error: Tool Not Found] {err}\n"
@@ -266,6 +343,41 @@ class ExecutionLoopDetector:
         self._history.clear()
         self._failed_sig_counts.clear()
         self.intervention_count = 0
+
+    def export_state(self) -> dict[str, Any]:
+        """Serialize loop-detector observation history for checkpoint persistence (H-05)."""
+        return {
+            "intervention_count": self.intervention_count,
+            "failed_sig_counts": dict(self._failed_sig_counts),
+            "history": [
+                {
+                    "step": item.step,
+                    "tool_name": item.tool_name,
+                    "call_sig": item.call_sig,
+                    "result_hash": item.result_hash,
+                    "ok": item.ok,
+                }
+                for item in self._history
+            ],
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        """Restore loop-detector observation history from a checkpoint snapshot (H-05)."""
+        self.reset()
+        self.intervention_count = int(state.get("intervention_count") or 0)
+        self._failed_sig_counts = {
+            str(k): int(v) for k, v in (state.get("failed_sig_counts") or {}).items()
+        }
+        for raw in state.get("history") or []:
+            self._history.append(
+                _ObservedAction(
+                    step=int(raw["step"]),
+                    tool_name=str(raw["tool_name"]),
+                    call_sig=str(raw["call_sig"]),
+                    result_hash=str(raw["result_hash"]),
+                    ok=bool(raw["ok"]),
+                )
+            )
 
     @staticmethod
     def _fingerprint_call(call: ToolCall) -> str:

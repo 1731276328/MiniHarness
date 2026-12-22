@@ -10,7 +10,7 @@ from typing import ClassVar
 from pydantic import BaseModel, Field
 
 from harness.exceptions import ToolExecutionError
-from harness.tools.base import BaseTool, WorkspaceGuard
+from harness.tools.base import BaseTool, ToolIdempotency, WorkspaceGuard
 
 DEFAULT_IGNORED_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
 
@@ -25,6 +25,7 @@ class ListFilesTool(BaseTool):
     name: ClassVar[str] = "list_files"
     description: ClassVar[str] = "List files and directories inside the workspace."
     args_schema: ClassVar[type[BaseModel]] = ListFilesArgs
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.READ_ONLY
 
     def __init__(self, guard: WorkspaceGuard, max_entries: int = 200) -> None:
         self.guard = guard
@@ -84,6 +85,7 @@ class ReadFileTool(BaseTool):
     name: ClassVar[str] = "read_file"
     description: ClassVar[str] = "Read UTF-8 text content of a file inside the workspace with line numbers."
     args_schema: ClassVar[type[BaseModel]] = ReadFileArgs
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.READ_ONLY
 
     def __init__(self, guard: WorkspaceGuard, max_output_chars: int = 24_000) -> None:
         self.guard = guard
@@ -140,9 +142,45 @@ class WriteFileTool(BaseTool):
     name: ClassVar[str] = "write_file"
     description: ClassVar[str] = "Write or append UTF-8 text content to a file inside the workspace."
     args_schema: ClassVar[type[BaseModel]] = WriteFileArgs
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.IDEMPOTENT_WRITE
 
     def __init__(self, guard: WorkspaceGuard) -> None:
         self.guard = guard
+
+    def get_idempotency(self, arguments: dict) -> ToolIdempotency:
+        if bool(arguments.get("append", False)):
+            return ToolIdempotency.NON_IDEMPOTENT
+        return ToolIdempotency.IDEMPOTENT_WRITE
+
+    async def reconcile_inflight(self, arguments: dict) -> dict[str, object]:
+        """Verify on-disk file state when an IN_FLIGHT write_file crashed before commit (H-08)."""
+        if bool(arguments.get("append", False)):
+            return {
+                "state": "unknown",
+                "note": "write_file(append=True) is non-idempotent; cannot safely infer if append occurred.",
+            }
+        raw_path = str(arguments.get("path") or "")
+        expected_content = str(arguments.get("content") or "")
+        try:
+            target = self.guard.resolve_path(raw_path, allow_root=False)
+        except Exception as exc:
+            return {"state": "unknown", "note": f"Cannot resolve path during reconciliation: {exc}"}
+        if target.is_file():
+            try:
+                actual = target.read_text(encoding="utf-8", errors="replace")
+                if actual == expected_content:
+                    rel = self.guard.relative_posix(target)
+                    return {
+                        "state": "already_applied",
+                        "output": f"Wrote {len(expected_content)} characters to '{rel}' (verified on disk during recovery).",
+                        "note": f"On-disk content of '{rel}' already matches expected write.",
+                    }
+            except OSError:
+                pass
+        return {
+            "state": "allow_replay",
+            "note": f"Target '{raw_path}' does not yet have expected overwrite content; safe to replay.",
+        }
 
     async def execute(self, args: BaseModel) -> str:
         assert isinstance(args, WriteFileArgs)
@@ -175,6 +213,7 @@ class SearchFilesTool(BaseTool):
     name: ClassVar[str] = "search_files"
     description: ClassVar[str] = "Search for a string or regular expression across files in the workspace."
     args_schema: ClassVar[type[BaseModel]] = SearchFilesArgs
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.READ_ONLY
 
     def __init__(self, guard: WorkspaceGuard, max_file_bytes: int = 1_000_000) -> None:
         self.guard = guard

@@ -157,7 +157,7 @@ async def test_agentbench_db_and_os_adapters_and_evaluator(tmp_path: Path) -> No
     os_task = load_tasks(suite=BenchmarkSuite.PUBLIC, task_ids=["ab_os_04"])[0]
     os_ws = tmp_path / "os_ws"
     os_ws.mkdir()
-    os_env = AgentBenchOSAdapter(SandboxConfig(mode=SandboxMode.SUBPROCESS)).prepare(os_task, os_ws)
+    os_env = AgentBenchOSAdapter(SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True)).prepare(os_task, os_ws)
 
     # Before fix -> fails python_check
     before = await evaluate_trial(os_task, os_env, final_output="Unchanged", run_status="completed")
@@ -189,7 +189,7 @@ async def test_stress_adapter_flaky_tool_and_distractors(tmp_path: Path) -> None
     flaky_task = load_tasks(suite=BenchmarkSuite.STRESS, task_ids=["stress_err_01"])[0]
     ws1 = tmp_path / "flaky"
     ws1.mkdir()
-    env1 = StressAdapter(SandboxConfig(mode=SandboxMode.SUBPROCESS)).prepare(flaky_task, ws1)
+    env1 = StressAdapter(SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True)).prepare(flaky_task, ws1)
 
     first = await env1.registry.execute(
         ToolCall(id="f1", name="fetch_service_metrics", arguments={"service": "checkout"})
@@ -205,7 +205,7 @@ async def test_stress_adapter_flaky_tool_and_distractors(tmp_path: Path) -> None
     skill_task = load_tasks(suite=BenchmarkSuite.STRESS, task_ids=["stress_skill_01"])[0]
     ws2 = tmp_path / "distract"
     ws2.mkdir()
-    env2 = StressAdapter(SandboxConfig(mode=SandboxMode.SUBPROCESS)).prepare(skill_task, ws2)
+    env2 = StressAdapter(SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True)).prepare(skill_task, ws2)
     # 7 built-in + 25 distractors = 32 tools
     assert len(env2.registry.list_names()) == 32
 
@@ -256,7 +256,7 @@ async def test_v0_baseline_runner_executes_60_runs_and_enforces_budget(tmp_path:
         model_factory=mock_model_factory,
         model_name="mock-v0-model",
         output_dir=out_dir,
-        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS),
+        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True),
         budget=BudgetConfig(input_price_per_million=1.0, output_price_per_million=2.0),
         experiment_id="v0_test_60",
     )
@@ -291,7 +291,7 @@ async def test_v0_baseline_runner_executes_60_runs_and_enforces_budget(tmp_path:
         model_factory=mock_model_factory,
         model_name="mock-v0-model",
         output_dir=capped_dir,
-        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS),
+        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True),
         budget=BudgetConfig(max_total_tokens=120),
         experiment_id="v0_capped",
     )

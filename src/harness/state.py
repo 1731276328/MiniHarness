@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from harness.messages import Message, TokenUsage
+from harness.messages import FinishReason, Message, TokenUsage
 
 
 def _utc_now_iso() -> str:
@@ -20,8 +20,12 @@ class RunStatus(StrEnum):
 
     RUNNING = "running"
     COMPLETED = "completed"
+    INCOMPLETE_LENGTH = "incomplete_length"
+    CONTENT_FILTERED = "content_filtered"
+    ABNORMAL_FINISH = "abnormal_finish"
     MAX_STEPS_EXCEEDED = "max_steps_exceeded"
     BUDGET_EXCEEDED = "budget_exceeded"
+    CONTEXT_OVERFLOW = "context_overflow"
     ABORTED_LOOP = "aborted_loop"
     PAUSED_RECONCILIATION = "paused_reconciliation"
     FAILED = "failed"
@@ -47,7 +51,13 @@ class AgentState(BaseModel):
     usage: TokenUsage = Field(default_factory=TokenUsage)
     tool_calls_count: int = 0
     output: str | None = None
+    finish_reason: FinishReason | None = None
     updated_at: str = Field(default_factory=_utc_now_iso)
+    # H-05: Complete runtime component snapshots for lossless checkpoint recovery
+    raw_tool_results: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    context_state: dict[str, Any] | None = None
+    loop_detector_state: dict[str, Any] | None = None
+    recovery_state: dict[str, Any] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -58,6 +68,7 @@ class RunResult(BaseModel):
     task: str
     status: RunStatus
     output: str | None = None
+    finish_reason: FinishReason | None = None
     steps: int = 0
     tool_calls_count: int = 0
     usage: TokenUsage = Field(default_factory=TokenUsage)

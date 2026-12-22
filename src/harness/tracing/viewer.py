@@ -56,6 +56,19 @@ def _event_description(ev: TraceEvent) -> str:
             err = err[:67] + "..."
         return f"FAILED: {err}"
 
+    if ev.event == EventType.RECOVERY:
+        meta = ev.metadata or {}
+        cat = meta.get("category") or "unknown"
+        action = meta.get("action") or meta.get("decision") or ""
+        attempt = meta.get("attempt")
+        delay = meta.get("delay_seconds")
+        parts = [f"category={cat}", f"decision={action}", f"outcome={ev.status or '-'}"]
+        if attempt is not None:
+            parts.append(f"attempt={attempt}")
+        if delay:
+            parts.append(f"backoff={delay}s")
+        return ", ".join(parts)
+
     if ev.event == EventType.ERROR:
         return f"{ev.error_type or 'Error'}: {ev.error or ''}"
 
@@ -80,6 +93,7 @@ def _timeline_events(events: list[TraceEvent]) -> list[TraceEvent]:
         EventType.MODEL_GENERATE,
         EventType.TOOL_EXECUTE,
         EventType.CONTEXT_MODIFY,
+        EventType.RECOVERY,
         EventType.ERROR,
     }
     return [ev for ev in events if ev.event in primary_types]

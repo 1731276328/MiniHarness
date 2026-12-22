@@ -125,7 +125,7 @@ async def test_error_recovery_backoff_rate_limit_pacing_and_tool_hints(tmp_path:
         ]
     )
 
-    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS))
+    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True))
     agent = Agent(
         model=model,
         registry=registry,
@@ -219,7 +219,7 @@ async def test_permission_policy_budget_guard_and_loop_abort(tmp_path: Path) -> 
             ModelResponse(content="Done with permitted writes.", input_tokens=100, output_tokens=20),
         ]
     )
-    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS))
+    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True))
     agent = Agent(model=model, registry=registry, config=AgentConfig(workspace=tmp_path), permission_policy=perm)
     res = await agent.run("Test permissions")
     assert res.status == RunStatus.COMPLETED

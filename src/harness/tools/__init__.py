@@ -9,7 +9,10 @@ from harness.tools.sandbox import (
     IsolationBackend,
     MacOSSandbox,
     RestrictedSubprocessSandbox,
+    SandboxSecurityLevel,
     create_sandbox,
+    probe_docker_sandbox,
+    probe_macos_sandbox,
 )
 
 __all__ = [
@@ -19,10 +22,13 @@ __all__ = [
     "IsolationBackend",
     "MacOSSandbox",
     "RestrictedSubprocessSandbox",
+    "SandboxSecurityLevel",
     "ToolExecutor",
     "ToolRegistry",
     "ToolResult",
     "WorkspaceGuard",
     "create_builtin_registry",
     "create_sandbox",
+    "probe_docker_sandbox",
+    "probe_macos_sandbox",
 ]

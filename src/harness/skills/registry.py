@@ -26,7 +26,7 @@ from harness.skills.models import (
     SkillMetadata,
     SkillRoutingStrategy,
 )
-from harness.tools.base import BaseTool
+from harness.tools.base import BaseTool, ToolIdempotency
 
 _WORD_RE = re.compile(r"[A-Za-z0-9_]+")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
@@ -426,6 +426,7 @@ class DiscoverSkillsTool(BaseTool):
         "Search the Skill Registry and return Tier-1 metadata (name, description, domain) for matching skills."
     )
     args_schema: ClassVar[type[BaseModel]] = DiscoverSkillsArgs
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.READ_ONLY
 
     def __init__(self, registry: SkillRegistry) -> None:
         self.registry = registry
@@ -448,6 +449,7 @@ class LoadSkillTool(BaseTool):
         "Progressively load the full instructions and optional script paths for a discovered skill."
     )
     args_schema: ClassVar[type[BaseModel]] = LoadSkillArgs
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.READ_ONLY
 
     def __init__(self, registry: SkillRegistry) -> None:
         self.registry = registry

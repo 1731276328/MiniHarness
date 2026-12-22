@@ -21,8 +21,10 @@ class BaseModelAdapter(ABC):
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
+        *,
+        max_tokens: int | None = None,
     ) -> ModelResponse:
-        """Generate the next assistant turn given messages and tool schemas."""
+        """Generate the next assistant turn given messages, tool schemas, and optional max_tokens cap."""
 
     async def aclose(self) -> None:
         """Release underlying network resources if applicable."""

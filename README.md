@@ -53,11 +53,11 @@ MiniHarness/
 | Layer | Implementation Highlights |
 | --- | --- |
 | **Model & Protocol** | Pydantic-typed `Message` / `ToolCall` / `ModelResponse`; async `httpx` `OpenAICompatibleAdapter` with provider cache-token extraction (`cached_tokens` / `prompt_cache_hit_tokens`). |
-| **Sandboxed Tools** | 7 built-in tools (`list_files`, `read_file`, `write_file`, `search_files`, `run_python`, `run_shell`, `calculate`) with `WorkspaceGuard` traversal/symlink jail, safe AST math evaluation, and Docker / macOS Seatbelt (`sandbox-exec`) isolation. |
+| **Sandboxed Tools** | 7 built-in tools (`list_files`, `read_file`, `write_file`, `search_files`, `run_python`, `run_shell`, `calculate`) with `WorkspaceGuard` traversal/symlink jail, safe AST math evaluation, structured non-zero/timeout/sandbox-denial `ToolResult`, and tiered execution backends: `STRONG_CONTAINER` (hardened Docker: `--read-only`, `--cap-drop ALL`, `--network none`), `OS_SANDBOX` (macOS Seatbelt: no network, workspace-only writes, default-deny home/tmp reads, POSIX rlimits), and opt-in `UNISOLATED_LOCAL` (`allow_unsafe_fallback=True` required; `AUTO` never silently downgrades). |
 | **Observability** | Crash-safe `JSONLTraceRecorder`, regex + key-based `TraceRedactor` (secrets & PII), terminal timeline viewer, and zero-dependency local HTML viewer. |
 | **Context Engineering** | Partitioned `ContextBudget`, 4 non-destructive compaction strategies (`sliding_window`, `summarization`, `structured`, `selective_retrieval`), `HistoryArchive` + `retrieve_history`, non-compressible constraint pinning, and Prompt Cache prefix stability analysis. |
 | **Memory & Skills** | Built-in SQLite + FTS5 bilingual long-term memory (write policy, conflict resolution, immutability, 5 retrieval strategies) + 3-tier progressive `SKILL.md` loading with 5 routing strategies scaling to 100,000 skills. |
-| **Execution Reliability** | 8-class error recovery (exponential backoff + 429 adaptive pacing), tool permission approval, token/cost budget guard, progress-aware 4-case loop detector, and SQLite step checkpointing + WAL idempotency journal for `Agent.resume()`. |
+| **Execution Reliability** | 8-class error recovery (exponential backoff + 429 adaptive pacing), explicit `finish_reason` state handling (`stop`, `tool_calls`, `length`, `content_filter`, `unknown`), pre-request token/cost estimation + dynamic `max_tokens` capping + post-response budget enforcement, tool permission approval, progress-aware 4-case loop detector, and SQLite step checkpointing + WAL idempotency journal for `Agent.resume()`. |
 
 ---
 

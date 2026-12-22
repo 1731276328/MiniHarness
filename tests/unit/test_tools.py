@@ -43,7 +43,7 @@ def test_workspace_guard_blocks_traversal_and_symlinks(tmp_path: Path) -> None:
 async def test_registry_schemas_and_validation(tmp_path: Path) -> None:
     registry = create_builtin_registry(
         tmp_path,
-        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS),
+        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True),
     )
 
     expected_tools = [
@@ -80,7 +80,7 @@ async def test_registry_schemas_and_validation(tmp_path: Path) -> None:
 async def test_filesystem_tools_roundtrip(tmp_path: Path) -> None:
     registry = create_builtin_registry(
         tmp_path,
-        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS),
+        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True),
     )
 
     # write_file creates nested directories
@@ -138,7 +138,7 @@ async def test_filesystem_tools_roundtrip(tmp_path: Path) -> None:
 async def test_calculate_tool_safe_and_accurate(tmp_path: Path) -> None:
     registry = create_builtin_registry(
         tmp_path,
-        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS),
+        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True),
     )
 
     res1 = await registry.execute(

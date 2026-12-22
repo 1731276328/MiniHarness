@@ -180,7 +180,7 @@ async def test_controlled_experiment_runner_10_metrics_pilot_budget_and_failure_
         model_factory=model_factory,
         model_name="mock-controlled-model",
         output_dir=out_dir,
-        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS),
+        sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True),
         budget=BudgetConfig(input_price_per_million=4.0, output_price_per_million=16.0),
     )
     comparison = await exp_runner.run_matrix(

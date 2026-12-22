@@ -15,6 +15,7 @@ from harness import (
     BudgetExceededError,
     CompactionStrategyType,
     ContextBudget,
+    ContextBudgetExceededError,
     DefaultErrorRecoveryPolicy,
     DiscoverSkillsTool,
     ExecutionLoopDetector,
@@ -34,6 +35,7 @@ from harness import (
     SQLiteMemoryStore,
     SandboxConfig,
     SandboxMode,
+    SandboxUnavailableError,
     SaveMemoryTool,
     SearchMemoryTool,
     SkillRegistry,
@@ -79,6 +81,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[m.value for m in SandboxMode],
         default=None,
         help="Sandbox isolation mode for run_python/run_shell (default: auto).",
+    )
+    parser.add_argument(
+        "--allow-unsafe-sandbox",
+        action="store_true",
+        help="Explicitly authorize unisolated local subprocess execution if no sandbox is available.",
     )
     parser.add_argument(
         "--trace-dir",
@@ -180,12 +187,18 @@ async def run_cli(args: argparse.Namespace) -> int:
     sandbox_cfg = SandboxConfig.from_env()
     if args.sandbox:
         sandbox_cfg.mode = SandboxMode(args.sandbox)
+    if args.allow_unsafe_sandbox:
+        sandbox_cfg.allow_unsafe_fallback = True
 
-    registry = create_builtin_registry(
-        workspace=workspace,
-        sandbox_config=sandbox_cfg,
-        tool_timeout_seconds=agent_cfg.tool_timeout_seconds,
-    )
+    try:
+        registry = create_builtin_registry(
+            workspace=workspace,
+            sandbox_config=sandbox_cfg,
+            tool_timeout_seconds=agent_cfg.tool_timeout_seconds,
+        )
+    except SandboxUnavailableError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     trace_recorder: JSONLTraceRecorder | None = None
     if args.trace_dir is not None:
@@ -321,7 +334,15 @@ async def _resume_task(
 ) -> int:
     try:
         result = await agent.resume(run_id)
-    except (KeyError, MaxStepsExceeded, ModelError, BudgetExceededError, LoopAbortError, RecoveryConflictError) as exc:
+    except (
+        KeyError,
+        MaxStepsExceeded,
+        ModelError,
+        BudgetExceededError,
+        ContextBudgetExceededError,
+        LoopAbortError,
+        RecoveryConflictError,
+    ) as exc:
         print(f"\n[ResumeError: {type(exc).__name__}] {exc}", file=sys.stderr)
         return 4
     return _print_result(result, trace_recorder=trace_recorder, show_trace=show_trace)
@@ -342,7 +363,7 @@ async def _execute_task(
     except ModelError as exc:
         print(f"\n[ModelError] {exc}", file=sys.stderr)
         return 3
-    except (BudgetExceededError, LoopAbortError, RecoveryConflictError) as exc:
+    except (BudgetExceededError, ContextBudgetExceededError, LoopAbortError, RecoveryConflictError) as exc:
         print(f"\n[{type(exc).__name__}] {exc}", file=sys.stderr)
         return 4
     return _print_result(result, trace_recorder=trace_recorder, show_trace=show_trace)

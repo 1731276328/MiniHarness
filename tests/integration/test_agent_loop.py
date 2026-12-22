@@ -173,7 +173,7 @@ async def test_agent_feeds_validation_errors_back_to_model(tmp_path: Path) -> No
         ]
     )
 
-    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS))
+    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True))
     agent = Agent(model=scripted, registry=registry, config=AgentConfig(workspace=tmp_path, max_steps=5))
 
     result = await agent.run("Compute 6 * 7")
@@ -192,7 +192,7 @@ async def test_agent_raises_max_steps_exceeded(tmp_path: Path) -> None:
     )
     scripted = ScriptedModelAdapter([loop_resp, loop_resp])
 
-    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS))
+    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True))
     agent = Agent(model=scripted, registry=registry, config=AgentConfig(workspace=tmp_path, max_steps=2))
 
     with pytest.raises(MaxStepsExceeded) as exc_info:
@@ -252,7 +252,7 @@ async def test_reserved_extension_hooks_protocol_compatibility(tmp_path: Path) -
         ]
     )
 
-    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS))
+    registry = create_builtin_registry(tmp_path, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True))
     agent = Agent(
         model=scripted,
         registry=registry,

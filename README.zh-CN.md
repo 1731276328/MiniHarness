@@ -53,11 +53,11 @@ MiniHarness/
 | 模块分层 | 核心实现亮点 |
 | --- | --- |
 | **模型与协议层** | 基于 Pydantic 的统一 `Message` / `ToolCall` / `ModelResponse`；异步 `httpx` `OpenAICompatibleAdapter`，自动提取厂商缓存命中指标（`cached_tokens` / `prompt_cache_hit_tokens`）。 |
-| **安全沙箱工具层** | 内置 7 个工具（`list_files`、`read_file`、`write_file`、`search_files`、`run_python`、`run_shell`、`calculate`），具备 `WorkspaceGuard` 路径穿越/软链接防护、安全 AST 数学求值与 Docker / macOS Seatbelt（`sandbox-exec`）执行隔离。 |
+| **安全沙箱工具层** | 内置 7 个工具（`list_files`、`read_file`、`write_file`、`search_files`、`run_python`、`run_shell`、`calculate`），具备 `WorkspaceGuard` 路径穿越/软链接防护、安全 AST 数学求值、结构化非零退出/超时/沙箱拒绝 `ToolResult`，以及分层执行后端：`STRONG_CONTAINER`（加固 Docker：`--read-only`、`--cap-drop ALL`、`--network none`）、`OS_SANDBOX`（macOS Seatbelt：禁网、仅允许工作区写入、默认拒绝主目录与临时目录读取、POSIX 资源限制）与显式授权的 `UNISOLATED_LOCAL`（需 `allow_unsafe_fallback=True`，`AUTO` 严禁静默降级）。 |
 | **全链路可观测性** | 逐行刷盘的 `JSONLTraceRecorder`、正则与键名双层 `TraceRedactor`（自动脱敏密钥与 PII）、终端时间线查看器以及零外部依赖本地单文件 HTML 查看器。 |
 | **上下文工程与缓存** | 分区域 `ContextBudget`、4 种非破坏性压缩策略（`sliding_window`、`summarization`、`structured`、`selective_retrieval`）、`HistoryArchive` + `retrieve_history` 回查、不可压缩约束固定保护，以及 Prompt Cache 前缀稳定性分析。 |
 | **长期记忆与 Skill** | 内置 SQLite + FTS5 中英文长期记忆（写入准入、冲突解决、不可变保护、5 种检索策略）+ 三层渐进式 `SKILL.md` 加载与可扩展至 100,000 规模的 5 策略路由。 |
-| **执行可靠性** | 8 类错误分类恢复（指数退避 + HTTP 429 动态降频 pacing）、工具权限审批、Token/费用预算上限、4 类进度感知循环检测（区分合法轮询与死循环），以及 SQLite 步级检查点 + WAL 幂等日志支持 `Agent.resume()`。 |
+| **执行可靠性** | 8 类错误分类恢复（指数退避 + HTTP 429 动态降频 pacing）、完整 `finish_reason` 结束状态机（区分 `stop`/`tool_calls`/`length`/`content_filter`/`unknown`）、请求前预算预估 + 动态 `max_tokens` 裁剪 + 响应后累计预算重检、工具权限审批、4 类进度感知循环检测，以及 SQLite 步级检查点 + WAL 幂等日志支持 `Agent.resume()`。 |
 
 ---
 

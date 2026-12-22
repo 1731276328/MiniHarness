@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, ClassVar
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from harness.exceptions import ToolValidationError, WorkspaceSecurityError
+
+
+class ToolIdempotency(StrEnum):
+    """Explicit side-effect classification declared on tools for crash recovery (H-08)."""
+
+    READ_ONLY = "read_only"
+    IDEMPOTENT_WRITE = "idempotent_write"
+    NON_IDEMPOTENT = "non_idempotent"
 
 
 class ToolResult(BaseModel):
@@ -18,6 +27,7 @@ class ToolResult(BaseModel):
     output: str = ""
     error: str | None = None
     duration_ms: float = 0.0
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
     def to_message_content(self) -> str:
         """Render the result as text for a Tool Message."""
@@ -77,6 +87,12 @@ class BaseTool(ABC):
     name: ClassVar[str]
     description: ClassVar[str]
     args_schema: ClassVar[type[BaseModel]]
+    # H-08: Safe default is NON_IDEMPOTENT; read-only or idempotent tools declare explicitly.
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.NON_IDEMPOTENT
+
+    def get_idempotency(self, arguments: dict[str, Any]) -> ToolIdempotency:
+        """Return effective idempotency class for a specific invocation's arguments."""
+        return self.idempotency
 
     def validate_args(self, raw_args: dict[str, Any]) -> BaseModel:
         """Validate raw dictionary arguments against ``args_schema``."""
@@ -103,5 +119,5 @@ class BaseTool(ABC):
         }
 
     @abstractmethod
-    async def execute(self, args: BaseModel) -> str:
-        """Execute the tool using validated arguments and return text output."""
+    async def execute(self, args: BaseModel) -> str | ToolResult:
+        """Execute the tool using validated arguments and return text or a structured ToolResult."""

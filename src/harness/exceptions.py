@@ -70,6 +70,10 @@ class WorkspaceSecurityError(ToolError):
     """Raised when a tool attempts to access a path outside the workspace root."""
 
 
+class SandboxUnavailableError(ToolError):
+    """Raised when no authorized isolation sandbox backend is available."""
+
+
 # ---------------------------------------------------------------------------
 # Phase 5: Execution Reliability Errors
 # ---------------------------------------------------------------------------
@@ -81,6 +85,10 @@ class RuntimeReliabilityError(HarnessError):
 
 class BudgetExceededError(RuntimeReliabilityError):
     """Raised when a run exhausts its configured token or cost budget."""
+
+
+class ContextBudgetExceededError(RuntimeReliabilityError):
+    """Raised when a prompt still exceeds the model context window after compaction (H-06)."""
 
 
 class PermissionDeniedError(RuntimeReliabilityError):

@@ -258,7 +258,7 @@ async def test_agent_with_context_manager_emits_context_modify_trace_event(tmp_p
     (ws / "big2.txt").write_text("beta " * 300, encoding="utf-8")
 
     recorder = JSONLTraceRecorder(output_dir=tmp_path / "traces")
-    budget = ContextBudget.for_window(1000, max_tool_result_tokens=250)
+    budget = ContextBudget.for_window(2000, max_tool_result_tokens=250)
     ctx_mgr = HarnessContextManager(
         budget=budget,
         strategy=CompactionStrategyType.STRUCTURED,
@@ -292,7 +292,7 @@ async def test_agent_with_context_manager_emits_context_modify_trace_event(tmp_p
         ]
     )
 
-    registry = create_builtin_registry(ws, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS))
+    registry = create_builtin_registry(ws, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True))
     registry.register(ctx_mgr.make_retrieve_tool())
 
     agent = Agent(

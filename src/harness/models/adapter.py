@@ -47,14 +47,21 @@ def _serialize_message(message: Message) -> dict[str, Any]:
 def _parse_finish_reason(raw: str | None) -> FinishReason:
     if raw is None:
         return FinishReason.UNKNOWN
+    normalized = str(raw).strip().lower()
     mapping = {
         "stop": FinishReason.STOP,
+        "end_turn": FinishReason.STOP,
         "tool_calls": FinishReason.TOOL_CALLS,
         "function_call": FinishReason.TOOL_CALLS,
+        "tool_use": FinishReason.TOOL_CALLS,
         "length": FinishReason.LENGTH,
+        "max_tokens": FinishReason.LENGTH,
+        "model_length": FinishReason.LENGTH,
         "content_filter": FinishReason.CONTENT_FILTER,
+        "safety": FinishReason.CONTENT_FILTER,
+        "recitation": FinishReason.CONTENT_FILTER,
     }
-    return mapping.get(raw, FinishReason.UNKNOWN)
+    return mapping.get(normalized, FinishReason.UNKNOWN)
 
 
 def _parse_tool_calls(raw_calls: list[dict[str, Any]] | None) -> list[ToolCall]:
@@ -137,6 +144,8 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
+        *,
+        max_tokens: int | None = None,
     ) -> ModelResponse:
         if not self.config.api_key:
             raise ModelAPIError(
@@ -154,8 +163,16 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             "messages": [_serialize_message(m) for m in messages],
             "temperature": self.config.temperature,
         }
-        if self.config.max_tokens is not None:
-            body["max_tokens"] = self.config.max_tokens
+        effective_max_tokens: int | None = None
+        if self.config.max_tokens is not None and max_tokens is not None:
+            effective_max_tokens = min(self.config.max_tokens, max_tokens)
+        elif max_tokens is not None:
+            effective_max_tokens = max_tokens
+        elif self.config.max_tokens is not None:
+            effective_max_tokens = self.config.max_tokens
+
+        if effective_max_tokens is not None:
+            body["max_tokens"] = effective_max_tokens
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
@@ -197,7 +214,8 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         raw_message = choice.get("message") or {}
         content = raw_message.get("content")
         tool_calls = _parse_tool_calls(raw_message.get("tool_calls"))
-        finish_reason = _parse_finish_reason(choice.get("finish_reason"))
+        raw_finish = choice.get("finish_reason")
+        finish_reason = _parse_finish_reason(raw_finish)
         if tool_calls and finish_reason == FinishReason.STOP:
             finish_reason = FinishReason.TOOL_CALLS
 
@@ -209,6 +227,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             output_tokens=int(usage.get("completion_tokens") or 0),
             cached_tokens=_extract_cached_tokens(usage),
             finish_reason=finish_reason,
+            raw_finish_reason=str(raw_finish) if raw_finish is not None else None,
             model=data.get("model") or self.config.model,
             latency_ms=latency_ms,
         )

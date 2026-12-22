@@ -164,6 +164,35 @@ class HistoryArchive:
     def all_records(self) -> list[ArchivedRecord]:
         return [self._records[eid] for eid in self._order]
 
+    def list_ids(self) -> list[str]:
+        return list(self._order)
+
+    def __len__(self) -> int:
+        return len(self._records)
+
+    def export_state(self) -> dict[str, Any]:
+        """Serialize complete archive contents for checkpoint persistence (H-05)."""
+        return {
+            "tool_counter": self._tool_counter,
+            "msg_counter": self._msg_counter,
+            "order": list(self._order),
+            "records": [self._records[eid].model_dump(mode="json") for eid in self._order],
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        """Restore archive contents and counters from a checkpoint snapshot (H-05)."""
+        self.clear()
+        self._tool_counter = int(state.get("tool_counter") or 0)
+        self._msg_counter = int(state.get("msg_counter") or 0)
+        for raw in state.get("records") or []:
+            rec = ArchivedRecord.model_validate(raw)
+            self._records[rec.evidence_id] = rec
+            self._order.append(rec.evidence_id)
+            if rec.role == Role.TOOL:
+                self._seen_keys.add(("tool", rec.tool_call_id or rec.tool_name or "tool", rec.content[:256]))
+            else:
+                self._seen_keys.add((rec.role.value, str(rec.step_hint), rec.content[:256]))
+
     def search(self, query: str, *, top_k: int = 3) -> list[ArchivedRecord]:
         """Retrieve the most relevant archived records using TF-IDF-weighted token overlap."""
         records = self.all_records()
@@ -215,6 +244,9 @@ class CompactionOutcome(BaseModel):
     evidence_refs: list[str] = Field(default_factory=list)
     summarizer_tokens_used: int = 0
     structured_state: StructuredTaskState | None = None
+    secondary_compaction: bool = False
+    post_total_input_tokens: int | None = None
+    within_budget: bool = True
 
 
 def _tokenize(text: str) -> list[str]:

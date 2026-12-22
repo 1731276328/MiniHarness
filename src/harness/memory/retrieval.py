@@ -17,7 +17,7 @@ from harness.memory.store import (
     build_bilingual_search_tokens,
 )
 from harness.messages import Message
-from harness.tools.base import BaseTool
+from harness.tools.base import BaseTool, ToolIdempotency
 
 
 class MemoryRetrievalStrategy(StrEnum):
@@ -220,6 +220,7 @@ class SaveMemoryTool(BaseTool):
         "Persist an important fact, user preference, verified procedure, or task lesson into long-term memory."
     )
     args_schema: ClassVar[type[BaseModel]] = SaveMemoryArgs
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.NON_IDEMPOTENT
 
     def __init__(self, store: SQLiteMemoryStore, source: str = "agent_tool") -> None:
         self.store = store
@@ -248,6 +249,7 @@ class SearchMemoryTool(BaseTool):
     name: ClassVar[str] = "search_memory"
     description: ClassVar[str] = "Search persistent long-term memory for relevant facts, preferences, or past procedures."
     args_schema: ClassVar[type[BaseModel]] = SearchMemoryArgs
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.READ_ONLY
 
     def __init__(self, retriever: MemoryRetriever) -> None:
         self.retriever = retriever

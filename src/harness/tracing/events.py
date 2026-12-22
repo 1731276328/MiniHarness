@@ -29,6 +29,7 @@ class EventType(StrEnum):
     TOOL_EXECUTE = "tool.execute"
     # Reserved event type for Phase 3 (Context Engineering); no compaction in Phase 2.
     CONTEXT_MODIFY = "context.modify"
+    RECOVERY = "recovery"
     ERROR = "error"
     RUN_END = "run.end"
 
@@ -93,6 +94,8 @@ class TraceSummary(BaseModel):
     failed_tool_calls: int = 0
     invalid_tool_calls: int = 0
     errors: int = 0
+    recovery_attempts: int = 0
+    recoveries_succeeded: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0

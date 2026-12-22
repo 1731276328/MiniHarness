@@ -116,7 +116,7 @@ async def test_agent_integrates_memory_and_progressive_skills_preserving_static_
     # Load real SkillRegistry (Tier-1 only at startup)
     skill_reg = SkillRegistry(skills_root=SKILLS_ROOT, strategy=SkillRoutingStrategy.HYBRID)
 
-    tool_reg = create_builtin_registry(ws, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS))
+    tool_reg = create_builtin_registry(ws, sandbox_config=SandboxConfig(mode=SandboxMode.SUBPROCESS, allow_unsafe_fallback=True))
     tool_reg.register(DiscoverSkillsTool(skill_reg))
     tool_reg.register(LoadSkillTool(skill_reg))
 

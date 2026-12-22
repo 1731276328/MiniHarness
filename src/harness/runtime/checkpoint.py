@@ -1,18 +1,12 @@
-"""Step-level state persistence, WAL action journal, and idempotent crash recovery (Phase 5).
+"""Step-level state persistence, WAL action journal, and idempotent crash recovery (H-05 & H-08).
 
-Addresses the core distributed-systems reliability problem from ``project.md`` Section 8.3:
-    "If a tool actually succeeded, but saving AgentState failed, how do we avoid
-    duplicate execution after restart?"
-
-Solution:
-1. Classify every tool call into ``read_only``, ``idempotent_write``, or ``non_idempotent``.
-2. Write an ``in_flight`` intent row to SQLite ``action_journal`` BEFORE executing a tool.
-3. Commit ``committed`` + serialized ``ToolResult`` right after tool execution.
-4. On ``Agent.resume(run_id)``:
-   - ``committed`` actions are deduplicated by returning the persisted ``ToolResult``.
-   - ``in_flight`` read-only actions are safely replayed.
-   - ``in_flight`` non-idempotent actions are NEVER blindly replayed; they route to a
-     reconciliation / confirmation handler (or pause with ``RecoveryConflictError``).
+Supports:
+1. Tool-declared idempotency classes (``READ_ONLY``, ``IDEMPOTENT_WRITE``, ``NON_IDEMPOTENT``).
+2. Write-Ahead Log (``IN_FLIGHT -> COMMITTED | RECONCILED_SKIPPED``) in SQLite ``action_journal``.
+3. Three-state external business state reconciliation (``ExternalExecutionState``):
+   - ``ALLOW_REPLAY``: verified NOT applied externally -> safe to replay.
+   - ``ALREADY_APPLIED``: verified ALREADY applied externally -> recover business result & skip duplicate execution.
+   - ``UNKNOWN``: external state cannot be verified -> pause with ``RecoveryConflictError`` instead of blind replay.
 """
 
 from __future__ import annotations
@@ -28,19 +22,11 @@ from pydantic import BaseModel, Field
 
 from harness.messages import ToolCall
 from harness.state import AgentState
-from harness.tools.base import ToolResult
+from harness.tools.base import ToolIdempotency, ToolResult
 
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-
-
-class ToolIdempotency(StrEnum):
-    """Side-effect classification controlling crash-recovery replay safety."""
-
-    READ_ONLY = "read_only"
-    IDEMPOTENT_WRITE = "idempotent_write"
-    NON_IDEMPOTENT = "non_idempotent"
 
 
 class ActionJournalStatus(StrEnum):
@@ -51,12 +37,28 @@ class ActionJournalStatus(StrEnum):
     RECONCILED_SKIPPED = "reconciled_skipped"
 
 
+class ExternalExecutionState(StrEnum):
+    """Three-state external business-state reconciliation outcome (H-08)."""
+
+    ALLOW_REPLAY = "allow_replay"
+    ALREADY_APPLIED = "already_applied"
+    UNKNOWN = "unknown"
+
+
 class ReconcileDecision(StrEnum):
-    """Outcome of reconciling an ambiguous in-flight non-idempotent action."""
+    """Backward-compatible legacy decision enum mapped to ``ExternalExecutionState``."""
 
     SKIP_ALREADY_APPLIED = "skip_already_applied"
     REPLAY = "replay"
     ABORT = "abort"
+
+
+class ReconciliationOutcome(BaseModel):
+    """Structured external state verification result with optional recovered ToolResult (H-08)."""
+
+    state: ExternalExecutionState
+    recovered_result: ToolResult | None = None
+    note: str = ""
 
 
 _READ_ONLY_TOOLS = frozenset(
@@ -77,10 +79,14 @@ _READ_ONLY_TOOLS = frozenset(
 def classify_tool_idempotency(
     call: ToolCall,
     overrides: dict[str, ToolIdempotency] | None = None,
+    *,
+    tool: Any | None = None,
 ) -> ToolIdempotency:
-    """Classify a tool call's replay safety for crash recovery."""
+    """Classify a tool call's replay safety using overrides -> tool declaration -> fallback table."""
     if overrides and call.name in overrides:
         return overrides[call.name]
+    if tool is not None and hasattr(tool, "get_idempotency"):
+        return tool.get_idempotency(call.arguments)
     if call.name in _READ_ONLY_TOOLS:
         return ToolIdempotency.READ_ONLY
     if call.name == "write_file":
@@ -104,20 +110,64 @@ class ActionJournalRecord(BaseModel):
     idempotency_class: ToolIdempotency
     status: ActionJournalStatus
     result: ToolResult | None = None
+    external_state: ExternalExecutionState | None = None
+    replay_count: int = 0
     note: str | None = None
     updated_at: str = Field(default_factory=_utc_now_iso)
 
 
 ReconcileHandler = Callable[
     [ActionJournalRecord],
-    Awaitable[ReconcileDecision | str] | ReconcileDecision | str,
+    Awaitable[ReconciliationOutcome | ReconcileDecision | ExternalExecutionState | str]
+    | ReconciliationOutcome
+    | ReconcileDecision
+    | ExternalExecutionState
+    | str,
 ]
+
+
+def normalize_reconciliation(raw: Any) -> ReconciliationOutcome:
+    if isinstance(raw, ReconciliationOutcome):
+        return raw
+    if isinstance(raw, ExternalExecutionState):
+        return ReconciliationOutcome(state=raw)
+    if isinstance(raw, ReconcileDecision):
+        mapping = {
+            ReconcileDecision.REPLAY: ExternalExecutionState.ALLOW_REPLAY,
+            ReconcileDecision.SKIP_ALREADY_APPLIED: ExternalExecutionState.ALREADY_APPLIED,
+            ReconcileDecision.ABORT: ExternalExecutionState.UNKNOWN,
+        }
+        return ReconciliationOutcome(state=mapping[raw])
+    if isinstance(raw, dict):
+        state_val = str(raw.get("state") or "unknown").lower()
+        state = ExternalExecutionState(state_val)
+        rec_res: ToolResult | None = None
+        if raw.get("recovered_result") is not None:
+            rr = raw["recovered_result"]
+            rec_res = rr if isinstance(rr, ToolResult) else ToolResult.model_validate(rr)
+        elif state == ExternalExecutionState.ALREADY_APPLIED and raw.get("output") is not None:
+            rec_res = ToolResult(ok=True, output=str(raw["output"]))
+        return ReconciliationOutcome(
+            state=state,
+            recovered_result=rec_res,
+            note=str(raw.get("note") or ""),
+        )
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in {e.value for e in ExternalExecutionState}:
+            return ReconciliationOutcome(state=ExternalExecutionState(low))
+        if low in {d.value for d in ReconcileDecision}:
+            return normalize_reconciliation(ReconcileDecision(low))
+    return ReconciliationOutcome(
+        state=ExternalExecutionState.UNKNOWN,
+        note=f"Unrecognized reconciliation return value: {raw!r}",
+    )
 
 
 class SQLiteCheckpointStore:
     """Transactional SQLite store for ``AgentState`` checkpoints and WAL ``action_journal``.
 
-    Implements ``harness.interfaces.StateCheckpointStore`` (``save`` and ``load``).
+    Implements ``StateCheckpointStore`` and ``ActionJournalStore`` Protocols (H-09).
     """
 
     def __init__(
@@ -163,6 +213,8 @@ class SQLiteCheckpointStore:
                 idempotency_class TEXT NOT NULL,
                 status TEXT NOT NULL,
                 result_json TEXT,
+                external_state TEXT,
+                replay_count INTEGER NOT NULL DEFAULT 0,
                 note TEXT,
                 updated_at TEXT NOT NULL
             );
@@ -171,6 +223,15 @@ class SQLiteCheckpointStore:
                 ON action_journal(run_id, step);
             """
         )
+        # Forward-compatible migration for existing DBs created before H-08 columns
+        cols = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(action_journal)").fetchall()
+        }
+        if "external_state" not in cols:
+            self._conn.execute("ALTER TABLE action_journal ADD COLUMN external_state TEXT")
+        if "replay_count" not in cols:
+            self._conn.execute("ALTER TABLE action_journal ADD COLUMN replay_count INTEGER NOT NULL DEFAULT 0")
         self._conn.commit()
 
     @staticmethod
@@ -238,12 +299,14 @@ class SQLiteCheckpointStore:
         return [dict(r) for r in rows]
 
     # ------------------------------------------------------------------
-    # WAL Action Journal for crash-safe idempotency
+    # WAL Action Journal for crash-safe idempotency (H-08)
     # ------------------------------------------------------------------
 
     def _row_to_action(self, row: sqlite3.Row) -> ActionJournalRecord:
         result_raw = row["result_json"]
         result = ToolResult.model_validate_json(result_raw) if result_raw else None
+        ext_raw = row["external_state"]
+        ext_state = ExternalExecutionState(ext_raw) if ext_raw else None
         return ActionJournalRecord(
             action_key=row["action_key"],
             run_id=row["run_id"],
@@ -254,6 +317,8 @@ class SQLiteCheckpointStore:
             idempotency_class=ToolIdempotency(row["idempotency_class"]),
             status=ActionJournalStatus(row["status"]),
             result=result,
+            external_state=ext_state,
+            replay_count=int(row["replay_count"] or 0),
             note=row["note"],
             updated_at=row["updated_at"],
         )
@@ -272,21 +337,27 @@ class SQLiteCheckpointStore:
         run_id: str,
         step: int,
         call: ToolCall,
+        idempotency_class: ToolIdempotency | None = None,
     ) -> ActionJournalRecord:
         """Persist an ``in_flight`` WAL record BEFORE executing a tool."""
-        idem = classify_tool_idempotency(call, self.idempotency_overrides)
+        idem = idempotency_class or classify_tool_idempotency(call, self.idempotency_overrides)
         now = _utc_now_iso()
         args_json = json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)
+        existing = self.get_action(action_key)
+        replay_count = (existing.replay_count + 1) if existing is not None else 0
+
         with self._conn:
             self._conn.execute(
                 """
                 INSERT INTO action_journal(
                     action_key, run_id, step, call_id, tool_name, arguments_json,
-                    idempotency_class, status, result_json, note, updated_at
+                    idempotency_class, status, result_json, external_state, replay_count, note, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?)
                 ON CONFLICT(action_key) DO UPDATE SET
+                    idempotency_class = excluded.idempotency_class,
                     status = excluded.status,
+                    replay_count = excluded.replay_count,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -298,6 +369,7 @@ class SQLiteCheckpointStore:
                     args_json,
                     idem.value,
                     ActionJournalStatus.IN_FLIGHT.value,
+                    replay_count,
                     now,
                 ),
             )
@@ -310,6 +382,7 @@ class SQLiteCheckpointStore:
             arguments=dict(call.arguments),
             idempotency_class=idem,
             status=ActionJournalStatus.IN_FLIGHT,
+            replay_count=replay_count,
             updated_at=now,
         )
 
@@ -320,30 +393,32 @@ class SQLiteCheckpointStore:
             self._conn.execute(
                 """
                 UPDATE action_journal
-                SET status = ?, result_json = ?, updated_at = ?
+                SET status = ?, result_json = ?, external_state = ?, updated_at = ?
                 WHERE action_key = ?
                 """,
                 (
                     ActionJournalStatus.COMMITTED.value,
                     result.model_dump_json(),
+                    ExternalExecutionState.ALREADY_APPLIED.value,
                     now,
                     action_key,
                 ),
             )
 
     def mark_reconciled(self, action_key: str, result: ToolResult, *, note: str) -> None:
-        """Mark an ambiguous in-flight action as reconciled (already applied externally)."""
+        """Mark an ambiguous in-flight action as reconciled with recovered ``ToolResult``."""
         now = _utc_now_iso()
         with self._conn:
             self._conn.execute(
                 """
                 UPDATE action_journal
-                SET status = ?, result_json = ?, note = ?, updated_at = ?
+                SET status = ?, result_json = ?, external_state = ?, note = ?, updated_at = ?
                 WHERE action_key = ?
                 """,
                 (
                     ActionJournalStatus.RECONCILED_SKIPPED.value,
                     result.model_dump_json(),
+                    ExternalExecutionState.ALREADY_APPLIED.value,
                     note,
                     now,
                     action_key,
@@ -357,13 +432,42 @@ class SQLiteCheckpointStore:
         ).fetchall()
         return [self._row_to_action(r) for r in rows]
 
-    async def resolve_inflight(self, record: ActionJournalRecord) -> ReconcileDecision:
-        """Decide how to recover an ``in_flight`` action left behind by a prior crash."""
+    async def resolve_inflight(
+        self,
+        record: ActionJournalRecord,
+        *,
+        tool: Any | None = None,
+    ) -> ReconciliationOutcome:
+        """Resolve an ``in_flight`` action into ALLOW_REPLAY, ALREADY_APPLIED, or UNKNOWN (H-08)."""
         if record.idempotency_class == ToolIdempotency.READ_ONLY:
-            return ReconcileDecision.REPLAY
-        if self.reconcile_handler is None:
-            return ReconcileDecision.ABORT
-        decision = self.reconcile_handler(record)
-        if hasattr(decision, "__await__"):
-            decision = await decision  # type: ignore[misc]
-        return ReconcileDecision(decision) if isinstance(decision, str) else decision
+            return ReconciliationOutcome(
+                state=ExternalExecutionState.ALLOW_REPLAY,
+                note="Read-only tool is safely replayable.",
+            )
+
+        # 1. Prefer explicit external business-state reconcile_handler if configured
+        if self.reconcile_handler is not None:
+            raw = self.reconcile_handler(record)
+            if hasattr(raw, "__await__"):
+                raw = await raw  # type: ignore[misc]
+            return normalize_reconciliation(raw)
+
+        # 2. Otherwise consult tool's built-in external state verifier (e.g., WriteFileTool)
+        if tool is not None and hasattr(tool, "reconcile_inflight"):
+            raw = tool.reconcile_inflight(record.arguments)
+            if hasattr(raw, "__await__"):
+                raw = await raw
+            return normalize_reconciliation(raw)
+
+        # 3. Idempotent writes are safe to replay when no external verifier overrides
+        if record.idempotency_class == ToolIdempotency.IDEMPOTENT_WRITE:
+            return ReconciliationOutcome(
+                state=ExternalExecutionState.ALLOW_REPLAY,
+                note=f"Idempotent write tool '{record.tool_name}' is safe to replay.",
+            )
+
+        # 4. Fail closed for unverified non-idempotent operations
+        return ReconciliationOutcome(
+            state=ExternalExecutionState.UNKNOWN,
+            note=f"External state for {record.idempotency_class.value} tool '{record.tool_name}' is unknown.",
+        )

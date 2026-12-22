@@ -23,12 +23,12 @@ const harnessPopoverOpen = ref(false)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 
 function handleKeydown(ev: KeyboardEvent): void {
-  if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
-    ev.preventDefault()
-    if (!session.isRunning) {
-      session.sendTask()
-    }
-  }
+  // Let the textarea insert a newline and let IMEs confirm candidates normally.
+  if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.keyCode === 229) return
+
+  ev.preventDefault()
+  if (ev.repeat || session.isRunning || session.isSubmitting || !app.backendConnected || !session.draftPrompt.trim()) return
+  session.sendTask()
 }
 
 function autoResize(): void {
@@ -84,8 +84,8 @@ function handleMaxTokensInput(ev: Event): void {
         :disabled="session.isRunning"
         :placeholder="
           session.activeRunId
-            ? 'Send a follow-up instruction… (⌘↩ to send)'
-            : 'Describe a task for MiniHarness… (⌘↩ to send)'
+            ? 'Send a follow-up instruction… (Enter to send, Shift+Enter for a new line)'
+            : 'Describe a task for MiniHarness… (Enter to send, Shift+Enter for a new line)'
         "
         class="w-full resize-none bg-transparent text-[13px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] outline-none disabled:opacity-60"
         @keydown="handleKeydown"
@@ -297,7 +297,7 @@ function handleMaxTokensInput(ev: Event): void {
           type="button"
           :disabled="!session.draftPrompt.trim() || session.isSubmitting || !app.backendConnected"
           class="h-7 w-7 rounded-[8px] inline-flex items-center justify-center bg-[var(--accent-blue)] text-white hover:brightness-105 active:brightness-95 disabled:opacity-35 transition-all cursor-pointer"
-          title="Send task (⌘↩)"
+          title="Send task (Enter)"
           @click="session.sendTask()"
         >
           <ArrowUp class="h-4 w-4" />

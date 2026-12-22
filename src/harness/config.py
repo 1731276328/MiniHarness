@@ -76,19 +76,37 @@ class SandboxConfig(BaseModel):
     """Execution isolation settings for code and shell tools."""
 
     mode: SandboxMode = SandboxMode.AUTO
+    allow_unsafe_fallback: bool = Field(
+        default=False,
+        description=(
+            "Explicitly authorize falling back to or selecting the unisolated local "
+            "subprocess backend (NO filesystem or network isolation)."
+        ),
+    )
     docker_image: str = "python:3.12-slim"
     default_timeout_seconds: int = Field(default=15, ge=1, le=300)
     max_timeout_seconds: int = Field(default=60, ge=1, le=600)
     max_output_chars: int = Field(default=16_000, ge=256)
     docker_memory_limit: str = "512m"
     docker_cpus: str = "1.0"
+    max_file_size_bytes: int = Field(default=64 * 1024 * 1024, ge=1024 * 1024)
+    max_open_files: int = Field(default=256, ge=32)
 
     @classmethod
     def from_env(cls) -> SandboxConfig:
         mode_raw = os.getenv("MINIHARNESS_SANDBOX_MODE", SandboxMode.AUTO.value).strip().lower()
         mode = SandboxMode(mode_raw)
+        allow_unsafe = os.getenv("MINIHARNESS_ALLOW_UNSAFE_SANDBOX", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
         docker_image = os.getenv("MINIHARNESS_DOCKER_IMAGE", "python:3.12-slim")
-        return cls(mode=mode, docker_image=docker_image)
+        return cls(
+            mode=mode,
+            allow_unsafe_fallback=allow_unsafe,
+            docker_image=docker_image,
+        )
 
 
 class AgentConfig(BaseModel):

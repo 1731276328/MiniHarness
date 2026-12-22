@@ -11,7 +11,7 @@ from typing import Any, Callable, ClassVar
 from pydantic import BaseModel, Field
 
 from harness.exceptions import ToolExecutionError
-from harness.tools.base import BaseTool
+from harness.tools.base import BaseTool, ToolIdempotency
 
 _BINARY_OPS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
     ast.Add: operator.add,
@@ -145,6 +145,7 @@ class CalculateTool(BaseTool):
         "(supports arithmetic, math functions, pi/e, mean/median/stdev)."
     )
     args_schema: ClassVar[type[BaseModel]] = CalculateArgs
+    idempotency: ClassVar[ToolIdempotency] = ToolIdempotency.READ_ONLY
 
     async def execute(self, args: BaseModel) -> str:
         assert isinstance(args, CalculateArgs)

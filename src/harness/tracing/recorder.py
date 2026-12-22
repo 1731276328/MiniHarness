@@ -189,6 +189,28 @@ class JSONLTraceRecorder:
             )
         )
 
+    def on_recovery(
+        self,
+        run_id: str,
+        step: int,
+        info: dict[str, Any],
+    ) -> None:
+        """Record a structured exception recovery / retry / loop-intervention event (H-10)."""
+        delay_s = info.get("delay_seconds")
+        duration_ms = round(float(delay_s) * 1000.0, 2) if isinstance(delay_s, (int, float)) and delay_s > 0 else None
+        self._emit(
+            TraceEvent(
+                run_id=run_id,
+                step=step,
+                event=EventType.RECOVERY,
+                status=str(info.get("outcome") or info.get("action") or "recovery"),
+                duration_ms=duration_ms,
+                error_type=str(info.get("error_type")) if info.get("error_type") else None,
+                error=self._redactor.redact_text(str(info["error"])) if info.get("error") else None,
+                metadata=self._redactor.redact_value(info),
+            )
+        )
+
     def on_error(self, run_id: str, step: int, error: Exception) -> None:
         self._emit(
             TraceEvent(
@@ -278,6 +300,11 @@ def summarize_trace(events: list[TraceEvent]) -> TraceSummary:
                 summary.failed_tool_calls += 1
                 if _is_invalid_tool_error(ev.error):
                     summary.invalid_tool_calls += 1
+        elif ev.event == EventType.RECOVERY:
+            if ev.status == "recovered":
+                summary.recoveries_succeeded += 1
+            else:
+                summary.recovery_attempts += 1
         elif ev.event == EventType.ERROR:
             summary.errors += 1
         elif ev.event == EventType.RUN_END:
