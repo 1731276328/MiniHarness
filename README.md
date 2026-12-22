@@ -2,9 +2,9 @@
 
 轻量级通用 Agent 运行时与实验平台（不依赖第三方 Agent 框架）。
 
-> 当前版本：**第一阶段（最小通用 Agent）+ 第二阶段（Trace 与 V0 Benchmark 基线）+ 第三阶段（上下文工程与 Prompt Cache）+ 第四阶段（长期记忆与 Skill 系统）**。第五至第六阶段（执行可靠性与断点续跑、V1–V4 综合消融实验）严格暂未实现，仅在 [harness/interfaces.py](harness/interfaces.py) 与 [docs/architecture.md](docs/architecture.md) 中预留接口契约。
+> 当前版本：**第一至第五阶段已全部实现**（最小通用 Agent、Trace 与 V0 Benchmark、上下文工程与 Prompt Cache、长期记忆与 Skill 系统、执行可靠性与断点续跑）。**第六阶段（V0–V4 综合对照与消融实验体系）**暂未实现，下一步即可直接基于现有模块化 Hook 开展。
 
-## 当前已实现能力
+## 当前已实现能力（第一至第五阶段）
 
 ### 第一阶段：最小通用 Agent
 - 统一消息协议（`harness/messages.py`）与基于 `httpx` 的 `OpenAICompatibleAdapter`（`harness/models/`）。
@@ -15,19 +15,20 @@
 - 20 道固定版本公开适配任务（12 `dev` / 8 `test`）+ 8 道压力测试任务及 V0 基线运行器（`benchmarks/`）。
 
 ### 第三阶段：上下文工程与 Prompt Cache
-- 分区域 `ContextBudget`（`harness/context/budget.py`）、四种无损压缩策略（`sliding_window` / `summarization` / `structured` / `selective_retrieval`）、`HistoryArchive`、`retrieve_history` 回查工具及不可压缩约束保护（`harness/context/compaction.py`、`manager.py`）。
-- Prompt Cache 前缀稳定性优化与命中率分析（`harness/context/cache.py`），以及一键约束保留对比实验（`miniharness-context-exp`）。
+- 分区域 `ContextBudget`、四种无损压缩策略（`sliding_window` / `summarization` / `structured` / `selective_retrieval`）、`HistoryArchive`、`retrieve_history` 工具与不可压缩约束固定保护（`harness/context/`）。
+- Prompt Cache 前缀稳定性优化与命中率分析（`miniharness-context-exp`）。
 
 ### 第四阶段：长期记忆与 Skill 系统
-1. **长期记忆系统（SQLite + FTS5）**（`harness/memory/`）
-   - 基于 Python 内置 SQLite + FTS5（支持中英文双语分词 BM25 检索，无外部数据库依赖）。
-   - 完整记录 8 项元数据（内容、类型 `semantic`/`episodic`/`procedural`、创建时间、来源、可信度、最后访问时间、作用范围、是否可变 `mutable`）。
-   - **写入准入策略**（`MemoryWritePolicy`）过滤寒暄与低可信度噪声；**冲突解决机制**（`newest_wins`、`highest_confidence`、`keep_both_flagged` + 不可变记忆保护）。
-   - **五种检索策略**：`none`、`inject_all`、`top_k_keyword`、`threshold_filter`、`retrieve_and_rerank`（融合 FTS5、词重叠、可信度、时间新鲜度与作用域，并输出检索理由）；配套 `save_memory` / `search_memory` 工具。
-2. **渐进式 Skill 系统**（`skills/` + `harness/skills/`）
-   - 内置 4 个真实 Skill：`csv-analysis`（含脚本）、`code-review`（含 AST 脚本）、`research-summary`、`data-visualization`。
-   - **三层渐进加载**：Tier-1 仅索引紧凑元数据 -> Tier-2 按需通过 `load_skill` 加载详细说明 -> Tier-3 暴露 `scripts/` 路径。
-   - **五种路由与检索方案**：`inject_all`、`keyword`（BM25 倒排索引）、`vector`（稀疏语义概念 + 3-gram 余弦相似度）、`hybrid`、`hierarchical`（先领域路由再域内排序），可扩展至 **100,000** 级模拟 Skill 索引（提供 `miniharness-skill-bench` 基准测试）。
+- 基于 SQLite + FTS5 的中英文长期记忆系统、写入准入、冲突解决与 5 种检索策略（`harness/memory/`）。
+- 4 个真实 Skill（`skills/`）、三层渐进式加载与支持 10 万级索引的 5 策略 Skill 路由（`harness/skills/`、`miniharness-skill-bench`）。
+
+### 第五阶段：Agent 执行可靠性（`harness/runtime/`）
+1. **错误分类与退避恢复**（`policy.py`、`recovery.py`）：明确区分 API 超时、API 限流（429 指数退避 + 动态请求降频 pacing）、无效 JSON 参数、工具不存在（自动刷新可用工具列表）、工具执行失败、重复循环、预算耗尽与权限不足 8 类错误。
+2. **权限控制与单次运行预算保护**（`ToolPermissionPolicy`、`RunBudgetGuard`）：支持工具黑名单、审批回调以及 Token/费用上限触发“保存状态并安全终止”。
+3. **进度感知循环检测**（`ExecutionLoopDetector`）：准确区分“合法轮询（结果有进展）”与“无进展重复调用”、“多工具来回交替死循环（A->B->A->B）”及“不断重试已失败方案”，触发重规划并在持续无效时安全中止。
+4. **步级状态持久化、WAL 幂等日志与断点续跑**（`SQLiteCheckpointStore`、`Agent.resume(run_id)`）：
+   - 按步保存 `AgentState`，并通过 SQLite `action_journal` 实现写前日志（`IN_FLIGHT -> COMMITTED`）。
+   - 若工具执行成功后状态保存失败，重启后直接复用已提交结果避免重复执行；若非幂等工具在提交前崩溃（处于 `IN_FLIGHT` 不确定窗口），严禁盲目重放，交由 `reconcile_handler` 状态核对或暂停等待人工确认（`RecoveryConflictError`）。
 
 ## 环境配置
 
@@ -39,25 +40,20 @@ cp .env.example .env
 ## 快速运行
 
 ```bash
-# 1. 运行 Agent（同时启用 Trace、Structured 上下文压缩、SQLite 记忆与渐进 Skill）
+# 启用完整可靠性运行时（重试退避 + 循环检测 + 步级持久化 + 预算上限）
 python main.py --workspace examples/sample_workspace \
-  --trace-dir experiments/results/phase4 --show-trace \
-  --context-strategy structured --context-window 16000 \
-  --memory-db experiments/results/memory.db --memory-strategy retrieve_and_rerank \
-  --skills-dir skills --skill-strategy hybrid \
+  --reliable --checkpoint-db experiments/results/checkpoints.db --max-run-tokens 20000 \
+  --context-strategy structured --trace-dir experiments/results/phase5 --show-trace \
   "分析 data.csv，按 group 统计均值并生成 summary.md"
 
-# 2. 运行 Phase 4 大规模 Skill 路由扩展性实验（10 ~ 100,000 模拟索引 + 4 个真实 Skill）
-miniharness-skill-bench --scales 10 100 1000 10000 100000
+# 从断点恢复中断的运行
+python main.py --workspace examples/sample_workspace \
+  --reliable --checkpoint-db experiments/results/checkpoints.db --resume <run_id>
 
-# 3. 运行 Phase 3 压缩策略与约束保留对比实验
+# 运行阶段 3 / 阶段 4 / 阶段 2 内置实验与评测命令
 miniharness-context-exp --window 1200 --rounds 8
-
-# 4. 运行 Phase 2 V0 Benchmark 基线
+miniharness-skill-bench --scales 10 100 1000 10000 100000
 miniharness-bench --suite public --repeats 3 --max-total-cost 20.0 --output-dir experiments/results/v0_baseline
-
-# 5. 查看任意 JSONL Trace（终端 / 本地 HTML）
-miniharness-trace experiments/results/phase4/<run_id>.jsonl --verbose --html trace.html
 ```
 
 ## 运行测试

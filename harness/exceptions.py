@@ -68,3 +68,28 @@ class ToolExecutionError(ToolError):
 
 class WorkspaceSecurityError(ToolError):
     """Raised when a tool attempts to access a path outside the workspace root."""
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: Execution Reliability Errors
+# ---------------------------------------------------------------------------
+
+
+class RuntimeReliabilityError(HarnessError):
+    """Base exception for Phase 5 runtime reliability controls."""
+
+
+class BudgetExceededError(RuntimeReliabilityError):
+    """Raised when a run exhausts its configured token or cost budget."""
+
+
+class PermissionDeniedError(RuntimeReliabilityError):
+    """Raised when a tool invocation is rejected by ToolPermissionPolicy."""
+
+
+class LoopAbortError(RuntimeReliabilityError):
+    """Raised when the Agent remains stuck in a non-progressive loop after replanning."""
+
+
+class RecoveryConflictError(RuntimeReliabilityError):
+    """Raised when an ambiguous in-flight non-idempotent action requires reconciliation."""

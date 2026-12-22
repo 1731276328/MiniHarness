@@ -12,18 +12,25 @@ from dotenv import load_dotenv
 from harness import (
     Agent,
     AgentConfig,
+    BudgetExceededError,
     CompactionStrategyType,
     ContextBudget,
+    DefaultErrorRecoveryPolicy,
     DiscoverSkillsTool,
+    ExecutionLoopDetector,
     HarnessContextManager,
     JSONLTraceRecorder,
     LoadSkillTool,
+    LoopAbortError,
     MaxStepsExceeded,
     MemoryRetrievalStrategy,
     MemoryRetriever,
     ModelConfig,
     ModelError,
     OpenAICompatibleAdapter,
+    RecoveryConflictError,
+    RunBudgetGuard,
+    SQLiteCheckpointStore,
     SQLiteMemoryStore,
     SandboxConfig,
     SandboxMode,
@@ -41,7 +48,7 @@ from harness import (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="miniharness",
-        description="MiniHarness — General-purpose Agent CLI (Phases 1–4)",
+        description="MiniHarness — General-purpose Agent CLI (Phases 1–5)",
     )
     parser.add_argument(
         "task",
@@ -128,6 +135,29 @@ def build_parser() -> argparse.ArgumentParser:
         default=SkillRoutingStrategy.HYBRID.value,
         help="Phase 4 Skill routing strategy (default: hybrid).",
     )
+    parser.add_argument(
+        "--reliable",
+        action="store_true",
+        help="Enable Phase 5 error recovery (backoff/pacing) and progress-aware loop detection.",
+    )
+    parser.add_argument(
+        "--checkpoint-db",
+        type=Path,
+        default=None,
+        help="SQLite checkpoint & idempotency journal DB path for crash recovery (Phase 5).",
+    )
+    parser.add_argument(
+        "--resume",
+        type=str,
+        default=None,
+        help="Resume an interrupted run_id from --checkpoint-db (Phase 5).",
+    )
+    parser.add_argument(
+        "--max-run-tokens",
+        type=int,
+        default=None,
+        help="Single-run token budget cap (saves checkpoint & terminates when reached).",
+    )
     return parser
 
 
@@ -195,6 +225,13 @@ async def run_cli(args: argparse.Namespace) -> int:
         registry.register(DiscoverSkillsTool(skill_registry))
         registry.register(LoadSkillTool(skill_registry))
 
+    recovery_policy = DefaultErrorRecoveryPolicy() if args.reliable else None
+    loop_detector = ExecutionLoopDetector() if args.reliable else None
+    budget_guard = RunBudgetGuard(max_tokens=args.max_run_tokens) if args.max_run_tokens else None
+    checkpoint_store: SQLiteCheckpointStore | None = None
+    if args.checkpoint_db is not None:
+        checkpoint_store = SQLiteCheckpointStore(args.checkpoint_db)
+
     try:
         async with OpenAICompatibleAdapter(model_cfg) as adapter:
             agent = Agent(
@@ -205,7 +242,22 @@ async def run_cli(args: argparse.Namespace) -> int:
                 context_manager=context_manager,
                 memory_store=memory_retriever,
                 skill_provider=skill_registry,
+                recovery_policy=recovery_policy,
+                loop_detector=loop_detector,
+                checkpoint_store=checkpoint_store,
+                budget_guard=budget_guard,
             )
+
+            if args.resume:
+                if checkpoint_store is None:
+                    print("Error: --resume requires --checkpoint-db.", file=sys.stderr)
+                    return 1
+                return await _resume_task(
+                    agent,
+                    args.resume,
+                    trace_recorder=trace_recorder,
+                    show_trace=args.show_trace,
+                )
 
             if args.task:
                 return await _execute_task(
@@ -256,6 +308,23 @@ async def run_cli(args: argparse.Namespace) -> int:
     finally:
         if memory_store_obj is not None:
             memory_store_obj.close()
+        if checkpoint_store is not None:
+            checkpoint_store.close()
+
+
+async def _resume_task(
+    agent: Agent,
+    run_id: str,
+    *,
+    trace_recorder: JSONLTraceRecorder | None = None,
+    show_trace: bool = False,
+) -> int:
+    try:
+        result = await agent.resume(run_id)
+    except (KeyError, MaxStepsExceeded, ModelError, BudgetExceededError, LoopAbortError, RecoveryConflictError) as exc:
+        print(f"\n[ResumeError: {type(exc).__name__}] {exc}", file=sys.stderr)
+        return 4
+    return _print_result(result, trace_recorder=trace_recorder, show_trace=show_trace)
 
 
 async def _execute_task(
@@ -273,11 +342,25 @@ async def _execute_task(
     except ModelError as exc:
         print(f"\n[ModelError] {exc}", file=sys.stderr)
         return 3
+    except (BudgetExceededError, LoopAbortError, RecoveryConflictError) as exc:
+        print(f"\n[{type(exc).__name__}] {exc}", file=sys.stderr)
+        return 4
+    return _print_result(result, trace_recorder=trace_recorder, show_trace=show_trace)
 
+
+def _print_result(
+    result: object,
+    *,
+    trace_recorder: JSONLTraceRecorder | None = None,
+    show_trace: bool = False,
+) -> int:
+    from harness.state import RunResult
+
+    assert isinstance(result, RunResult)
     print("\n=== Final Answer ===")
     print(result.output or "(empty response)")
     print(
-        f"\n[run_id={result.run_id} | steps={result.steps} | "
+        f"\n[run_id={result.run_id} | status={result.status.value} | steps={result.steps} | "
         f"tool_calls={result.tool_calls_count} | "
         f"tokens={result.usage.total_tokens} "
         f"(in={result.usage.input_tokens}, out={result.usage.output_tokens})]\n"
