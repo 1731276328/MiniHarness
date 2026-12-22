@@ -15,3 +15,6 @@ desktop/node_modules/
 desktop/dist/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
+/desktop/src-tauri/Cargo.lock
+/.DS_Store
+/examples/.DS_Store
