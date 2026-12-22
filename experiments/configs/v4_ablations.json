@@ -1,0 +1,15 @@
+{
+  "name": "v4_ablations",
+  "description": "Controlled ablation study isolating context compaction, long-term memory, loop detection, and dynamic skill retrieval on the held-out test split.",
+  "suite": "public",
+  "split": "test",
+  "repeats": 3,
+  "reference_version": "V4",
+  "profiles": [
+    "V4",
+    "V4_no_compaction",
+    "V4_no_memory",
+    "V4_no_loop_detector",
+    "V4_no_skills"
+  ]
+}

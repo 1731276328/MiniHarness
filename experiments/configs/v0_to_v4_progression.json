@@ -1,0 +1,15 @@
+{
+  "name": "v0_to_v4_progression",
+  "description": "Controlled progression from V0 (raw minimal loop) through V4 (full MiniHarness).",
+  "suite": "public",
+  "split": "dev",
+  "repeats": 3,
+  "reference_version": "V0",
+  "profiles": [
+    "V0",
+    "V1",
+    "V2",
+    "V3",
+    "V4"
+  ]
+}
