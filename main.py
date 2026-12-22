@@ -12,6 +12,9 @@ from dotenv import load_dotenv
 from harness import (
     Agent,
     AgentConfig,
+    CompactionStrategyType,
+    ContextBudget,
+    HarnessContextManager,
     JSONLTraceRecorder,
     MaxStepsExceeded,
     ModelConfig,
@@ -29,7 +32,7 @@ from harness import (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="miniharness",
-        description="MiniHarness — General-purpose Agent CLI (Phases 1–2)",
+        description="MiniHarness — General-purpose Agent CLI (Phases 1–3)",
     )
     parser.add_argument(
         "task",
@@ -72,6 +75,24 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print the terminal Trace summary after task completion (requires --trace-dir).",
     )
+    parser.add_argument(
+        "--context-strategy",
+        type=str,
+        choices=[s.value for s in CompactionStrategyType],
+        default=CompactionStrategyType.NONE.value,
+        help="Phase 3 context compaction strategy (default: none).",
+    )
+    parser.add_argument(
+        "--context-window",
+        type=int,
+        default=32_000,
+        help="Total token context window budget for Phase 3 ContextManager (default: 32000).",
+    )
+    parser.add_argument(
+        "--no-preserve-constraints",
+        action="store_true",
+        help="Disable non-compressible constraint pinning during compaction (for experiments).",
+    )
     return parser
 
 
@@ -109,12 +130,23 @@ async def run_cli(args: argparse.Namespace) -> int:
             redactor=TraceRedactor(extra_secret_values=extra_secrets),
         )
 
+    context_manager: HarnessContextManager | None = None
+    if args.context_strategy != CompactionStrategyType.NONE.value:
+        budget = ContextBudget.for_window(args.context_window)
+        context_manager = HarnessContextManager(
+            budget=budget,
+            strategy=CompactionStrategyType(args.context_strategy),
+            preserve_constraints=not args.no_preserve_constraints,
+        )
+        registry.register(context_manager.make_retrieve_tool())
+
     async with OpenAICompatibleAdapter(model_cfg) as adapter:
         agent = Agent(
             model=adapter,
             registry=registry,
             config=agent_cfg,
             trace_sink=trace_recorder,
+            context_manager=context_manager,
         )
 
         if args.task:
@@ -129,6 +161,12 @@ async def run_cli(args: argparse.Namespace) -> int:
         print(f"Registered tools: {', '.join(registry.list_names())}")
         if args.trace_dir is not None:
             print(f"Tracing enabled -> {args.trace_dir.resolve()}")
+        if context_manager is not None:
+            print(
+                f"Context engineering enabled -> strategy={context_manager.strategy.value}, "
+                f"window={context_manager.budget.total_window}, "
+                f"preserve_constraints={context_manager.preserve_constraints}"
+            )
         print("Type a task and press Enter (type 'exit' or 'quit' to stop, '/reset' to clear history).\n")
 
         while True:
@@ -143,6 +181,8 @@ async def run_cli(args: argparse.Namespace) -> int:
                 return 0
             if task == "/reset":
                 agent.reset()
+                if context_manager is not None:
+                    context_manager.reset()
                 print("(conversation history cleared)\n")
                 continue
             await _execute_task(

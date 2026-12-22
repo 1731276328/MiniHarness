@@ -71,6 +71,17 @@ class Agent:
             tools = self.registry.schemas()
             if self._context_manager is not None:
                 request_messages = await self._context_manager.prepare_messages(self.messages, tools)
+                compaction_meta = (
+                    self._context_manager.last_compaction_metadata()
+                    if hasattr(self._context_manager, "last_compaction_metadata")
+                    else None
+                )
+                if (
+                    compaction_meta is not None
+                    and self._trace_sink is not None
+                    and hasattr(self._trace_sink, "on_context_modify")
+                ):
+                    self._trace_sink.on_context_modify(run_id, step, compaction_meta)
             else:
                 request_messages = list(self.messages)
 
@@ -95,6 +106,11 @@ class Agent:
                 raise
 
             usage.add(response.usage)
+            if self._context_manager is not None and hasattr(self._context_manager, "observe_model_usage"):
+                self._context_manager.observe_model_usage(
+                    input_tokens=response.input_tokens,
+                    cached_tokens=response.cached_tokens,
+                )
             self.messages.append(response.to_message())
 
             if self._trace_sink is not None:

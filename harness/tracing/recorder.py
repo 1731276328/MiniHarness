@@ -171,6 +171,24 @@ class JSONLTraceRecorder:
             )
         )
 
+    def on_context_modify(
+        self,
+        run_id: str,
+        step: int,
+        info: dict[str, Any],
+    ) -> None:
+        """Record a Phase 3 context compaction / budget modification event."""
+        self._emit(
+            TraceEvent(
+                run_id=run_id,
+                step=step,
+                event=EventType.CONTEXT_MODIFY,
+                status=str(info.get("strategy") or "compacted"),
+                input_tokens=info.get("tokens_after"),
+                metadata=self._redactor.redact_value(info),
+            )
+        )
+
     def on_error(self, run_id: str, step: int, error: Exception) -> None:
         self._emit(
             TraceEvent(

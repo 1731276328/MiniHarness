@@ -60,6 +60,15 @@ def _event_description(ev: TraceEvent) -> str:
         return f"{ev.error_type or 'Error'}: {ev.error or ''}"
 
     if ev.event == EventType.CONTEXT_MODIFY:
+        meta = ev.metadata or {}
+        before = meta.get("tokens_before")
+        after = meta.get("tokens_after")
+        constraints = meta.get("preserved_constraints") or []
+        if before is not None and after is not None:
+            return (
+                f"Compacted ({ev.status or 'unknown'}): "
+                f"{before} -> {after} tokens, constraints={len(constraints)}"
+            )
         return f"Context modified ({ev.status or 'updated'})"
 
     return ev.status or ""
