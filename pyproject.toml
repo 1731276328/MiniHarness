@@ -25,6 +25,7 @@ miniharness = "main:main"
 miniharness-trace = "harness.tracing.viewer:main"
 miniharness-bench = "benchmarks.runner:main"
 miniharness-context-exp = "harness.context.experiment:main"
+miniharness-skill-bench = "harness.skills.benchmark:main"
 
 [tool.setuptools.packages.find]
 include = ["harness*", "benchmarks*"]

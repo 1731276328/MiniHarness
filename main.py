@@ -14,14 +14,23 @@ from harness import (
     AgentConfig,
     CompactionStrategyType,
     ContextBudget,
+    DiscoverSkillsTool,
     HarnessContextManager,
     JSONLTraceRecorder,
+    LoadSkillTool,
     MaxStepsExceeded,
+    MemoryRetrievalStrategy,
+    MemoryRetriever,
     ModelConfig,
     ModelError,
     OpenAICompatibleAdapter,
+    SQLiteMemoryStore,
     SandboxConfig,
     SandboxMode,
+    SaveMemoryTool,
+    SearchMemoryTool,
+    SkillRegistry,
+    SkillRoutingStrategy,
     TraceRedactor,
     create_builtin_registry,
     load_trace,
@@ -32,7 +41,7 @@ from harness import (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="miniharness",
-        description="MiniHarness — General-purpose Agent CLI (Phases 1–3)",
+        description="MiniHarness — General-purpose Agent CLI (Phases 1–4)",
     )
     parser.add_argument(
         "task",
@@ -93,6 +102,32 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable non-compressible constraint pinning during compaction (for experiments).",
     )
+    parser.add_argument(
+        "--memory-db",
+        type=Path,
+        default=None,
+        help="Path to SQLite+FTS5 long-term memory database (Phase 4).",
+    )
+    parser.add_argument(
+        "--memory-strategy",
+        type=str,
+        choices=[s.value for s in MemoryRetrievalStrategy],
+        default=MemoryRetrievalStrategy.RETRIEVE_AND_RERANK.value,
+        help="Phase 4 memory retrieval strategy (default: retrieve_and_rerank).",
+    )
+    parser.add_argument(
+        "--skills-dir",
+        type=Path,
+        default=None,
+        help="Directory containing SKILL.md folders for progressive Skill discovery (Phase 4).",
+    )
+    parser.add_argument(
+        "--skill-strategy",
+        type=str,
+        choices=[s.value for s in SkillRoutingStrategy],
+        default=SkillRoutingStrategy.HYBRID.value,
+        help="Phase 4 Skill routing strategy (default: hybrid).",
+    )
     return parser
 
 
@@ -140,57 +175,87 @@ async def run_cli(args: argparse.Namespace) -> int:
         )
         registry.register(context_manager.make_retrieve_tool())
 
-    async with OpenAICompatibleAdapter(model_cfg) as adapter:
-        agent = Agent(
-            model=adapter,
-            registry=registry,
-            config=agent_cfg,
-            trace_sink=trace_recorder,
-            context_manager=context_manager,
+    memory_store_obj: SQLiteMemoryStore | None = None
+    memory_retriever: MemoryRetriever | None = None
+    if args.memory_db is not None:
+        memory_store_obj = SQLiteMemoryStore(args.memory_db)
+        memory_retriever = MemoryRetriever(
+            memory_store_obj,
+            strategy=MemoryRetrievalStrategy(args.memory_strategy),
         )
+        registry.register(SaveMemoryTool(memory_store_obj))
+        registry.register(SearchMemoryTool(memory_retriever))
 
-        if args.task:
-            return await _execute_task(
-                agent,
-                args.task,
-                trace_recorder=trace_recorder,
-                show_trace=args.show_trace,
+    skill_registry: SkillRegistry | None = None
+    if args.skills_dir is not None:
+        skill_registry = SkillRegistry(
+            skills_root=args.skills_dir,
+            strategy=SkillRoutingStrategy(args.skill_strategy),
+        )
+        registry.register(DiscoverSkillsTool(skill_registry))
+        registry.register(LoadSkillTool(skill_registry))
+
+    try:
+        async with OpenAICompatibleAdapter(model_cfg) as adapter:
+            agent = Agent(
+                model=adapter,
+                registry=registry,
+                config=agent_cfg,
+                trace_sink=trace_recorder,
+                context_manager=context_manager,
+                memory_store=memory_retriever,
+                skill_provider=skill_registry,
             )
 
-        print(f"MiniHarness | model={model_cfg.model} | workspace={workspace}")
-        print(f"Registered tools: {', '.join(registry.list_names())}")
-        if args.trace_dir is not None:
-            print(f"Tracing enabled -> {args.trace_dir.resolve()}")
-        if context_manager is not None:
-            print(
-                f"Context engineering enabled -> strategy={context_manager.strategy.value}, "
-                f"window={context_manager.budget.total_window}, "
-                f"preserve_constraints={context_manager.preserve_constraints}"
-            )
-        print("Type a task and press Enter (type 'exit' or 'quit' to stop, '/reset' to clear history).\n")
+            if args.task:
+                return await _execute_task(
+                    agent,
+                    args.task,
+                    trace_recorder=trace_recorder,
+                    show_trace=args.show_trace,
+                )
 
-        while True:
-            try:
-                task = input("task> ").strip()
-            except (EOFError, KeyboardInterrupt):
-                print()
-                return 0
-            if not task:
-                continue
-            if task.lower() in {"exit", "quit"}:
-                return 0
-            if task == "/reset":
-                agent.reset()
-                if context_manager is not None:
-                    context_manager.reset()
-                print("(conversation history cleared)\n")
-                continue
-            await _execute_task(
-                agent,
-                task,
-                trace_recorder=trace_recorder,
-                show_trace=args.show_trace,
-            )
+            print(f"MiniHarness | model={model_cfg.model} | workspace={workspace}")
+            print(f"Registered tools: {', '.join(registry.list_names())}")
+            if args.trace_dir is not None:
+                print(f"Tracing enabled -> {args.trace_dir.resolve()}")
+            if context_manager is not None:
+                print(
+                    f"Context engineering enabled -> strategy={context_manager.strategy.value}, "
+                    f"window={context_manager.budget.total_window}, "
+                    f"preserve_constraints={context_manager.preserve_constraints}"
+                )
+            if memory_retriever is not None:
+                print(f"Long-term memory enabled -> db={args.memory_db}, strategy={memory_retriever.strategy.value}")
+            if skill_registry is not None:
+                print(f"Skill system enabled -> count={len(skill_registry)}, strategy={skill_registry.strategy.value}")
+            print("Type a task and press Enter (type 'exit' or 'quit' to stop, '/reset' to clear history).\n")
+
+            while True:
+                try:
+                    task = input("task> ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    return 0
+                if not task:
+                    continue
+                if task.lower() in {"exit", "quit"}:
+                    return 0
+                if task == "/reset":
+                    agent.reset()
+                    if context_manager is not None:
+                        context_manager.reset()
+                    print("(conversation history cleared)\n")
+                    continue
+                await _execute_task(
+                    agent,
+                    task,
+                    trace_recorder=trace_recorder,
+                    show_trace=args.show_trace,
+                )
+    finally:
+        if memory_store_obj is not None:
+            memory_store_obj.close()
 
 
 async def _execute_task(

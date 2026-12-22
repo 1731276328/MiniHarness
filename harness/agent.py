@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from harness.config import AgentConfig
 from harness.exceptions import MaxStepsExceeded
-from harness.interfaces import ContextManager, TraceSink
+from harness.interfaces import ContextManager, MemoryStore, SkillProvider, TraceSink
 from harness.messages import Message, TokenUsage
 from harness.models.base import BaseModelAdapter
 from harness.state import RunResult, RunStatus
@@ -29,12 +29,20 @@ class Agent:
         *,
         trace_sink: TraceSink | None = None,
         context_manager: ContextManager | None = None,
+        memory_store: MemoryStore | None = None,
+        skill_provider: SkillProvider | None = None,
+        memory_top_k: int = 5,
+        skill_top_k: int = 3,
     ) -> None:
         self.model = model
         self.registry = registry
         self.config = config or AgentConfig()
         self._trace_sink = trace_sink
         self._context_manager = context_manager
+        self._memory_store = memory_store
+        self._skill_provider = skill_provider
+        self._memory_top_k = memory_top_k
+        self._skill_top_k = skill_top_k
         self.messages: list[Message] = []
         self.reset()
 
@@ -44,6 +52,43 @@ class Agent:
         if self.config.system_prompt:
             self.messages.append(Message.system(self.config.system_prompt))
 
+    async def _inject_memory_and_skills(self, task: str) -> None:
+        """Optionally inject retrieved long-term memories and Tier-1 skill metadata (Phase 4).
+
+        Injected strictly AFTER the static system prompt so Phase 3 Prompt Cache
+        prefix stability is preserved.
+        """
+        if self._memory_store is not None:
+            memories = await self._memory_store.retrieve(task, limit=self._memory_top_k)
+            if memories:
+                lines = ["[Relevant Long-Term Memories]"]
+                for item in memories:
+                    m_type = item.get("memory_type", "memory")
+                    conf = item.get("confidence", "")
+                    content = item.get("content", "")
+                    reason = item.get("reason")
+                    suffix = f" ({reason})" if reason else ""
+                    lines.append(f"- [{m_type} conf={conf}] {content}{suffix}")
+                mem_msg = Message.user("\n".join(lines))
+                mem_msg.metadata["context_zone"] = "memory"
+                self.messages.append(mem_msg)
+
+        if self._skill_provider is not None:
+            skills = await self._skill_provider.discover(task, limit=self._skill_top_k)
+            if skills:
+                lines = [
+                    "[Discovered Relevant Skills — Tier-1 Metadata Only]",
+                    "Use `load_skill(skill_name=...)` to progressively load full instructions if needed:",
+                ]
+                for sk in skills:
+                    name = sk.get("name", "")
+                    domain = sk.get("domain", "general")
+                    desc = sk.get("description", "")
+                    lines.append(f"- {name} (domain={domain}): {desc}")
+                sk_msg = Message.user("\n".join(lines))
+                sk_msg.metadata["context_zone"] = "skill"
+                self.messages.append(sk_msg)
+
     async def run(self, task: str, *, run_id: str | None = None) -> RunResult:
         """Execute a user task via the iterative Model <-> Tool Agent Loop.
 
@@ -52,6 +97,7 @@ class Agent:
                 within ``config.max_steps`` iterations.
         """
         run_id = run_id or f"run_{uuid4().hex[:8]}"
+        await self._inject_memory_and_skills(task)
         self.messages.append(Message.user(task))
 
         usage = TokenUsage()
