@@ -34,6 +34,7 @@ from benchmarks.adapters import (
     StressAdapter,
 )
 from benchmarks.evaluator import evaluate_trial
+from benchmarks.metrics import compute_ten_metrics
 from benchmarks.models import (
     BaselineReport,
     BenchmarkSuite,
@@ -42,12 +43,18 @@ from benchmarks.models import (
     TaskSummary,
     TrialResult,
 )
-from harness.agent import Agent
-from harness.config import AgentConfig, ModelConfig, SandboxConfig, SandboxMode
-from harness.exceptions import MaxStepsExceeded, ModelError
+from benchmarks.versions import HarnessProfile, build_agent_for_profile, get_profile
+from harness.config import ModelConfig, SandboxConfig, SandboxMode
+from harness.exceptions import (
+    BudgetExceededError,
+    LoopAbortError,
+    MaxStepsExceeded,
+    ModelError,
+    RecoveryConflictError,
+)
 from harness.models import BaseModelAdapter, OpenAICompatibleAdapter
 from harness.state import RunStatus
-from harness.tracing import JSONLTraceRecorder, TraceRedactor, summarize_trace
+from harness.tracing import EventType, JSONLTraceRecorder, TraceRedactor, summarize_trace
 
 DATASETS_DIR = Path(__file__).resolve().parent / "datasets"
 
@@ -123,7 +130,7 @@ def _adapter_for_task(
 
 
 class BenchmarkRunner:
-    """Executes the Phase 2 V0 Baseline benchmark suite with full JSONL tracing."""
+    """Executes MiniHarness benchmark suites for any ``HarnessProfile`` (V0–V4 / ablations)."""
 
     def __init__(
         self,
@@ -131,6 +138,7 @@ class BenchmarkRunner:
         *,
         model_name: str,
         output_dir: Path | str,
+        profile: HarnessProfile | None = None,
         sandbox_config: SandboxConfig | None = None,
         budget: BudgetConfig | None = None,
         extra_secret_values: list[str] | None = None,
@@ -139,11 +147,12 @@ class BenchmarkRunner:
         self.model_factory = model_factory
         self.model_name = model_name
         self.output_dir = Path(output_dir)
+        self.profile = profile or get_profile("V0")
         self.sandbox_config = sandbox_config or SandboxConfig()
         self.budget = budget or BudgetConfig()
         self.extra_secret_values = extra_secret_values or []
         self.experiment_id = experiment_id or (
-            "v0_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            f"{self.profile.name.lower()}_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         )
 
     async def run(
@@ -233,19 +242,17 @@ class BenchmarkRunner:
         with tempfile.TemporaryDirectory(prefix=f"mh_{task.id}_r{trial_idx}_") as tmp:
             workspace = Path(tmp)
             env = adapter.prepare(task, workspace)
-
-            agent_cfg = AgentConfig(
-                max_steps=task.max_steps,
-                workspace=workspace,
-                **({"system_prompt": task.system_prompt} if task.system_prompt else {}),
-            )
-
             model = self.model_factory(task, trial_idx)
-            agent = Agent(
+
+            agent, context_manager, cleanup = build_agent_for_profile(
+                self.profile,
+                task=task,
                 model=model,
-                registry=env.registry,
-                config=agent_cfg,
+                env=env,
+                workspace=workspace,
                 trace_sink=recorder,
+                input_price_per_million=self.budget.input_price_per_million,
+                output_price_per_million=self.budget.output_price_per_million,
             )
 
             start = time.perf_counter()
@@ -256,6 +263,7 @@ class BenchmarkRunner:
             input_tokens = 0
             output_tokens = 0
             cached_tokens = 0
+            cache_reported = False
 
             try:
                 for turn_idx, prompt in enumerate(task.turns, start=1):
@@ -267,9 +275,20 @@ class BenchmarkRunner:
                     total_tool_calls += res.tool_calls_count
                     input_tokens += res.usage.input_tokens
                     output_tokens += res.usage.output_tokens
-                    cached_tokens += res.usage.cached_tokens or 0
+                    if res.usage.cached_tokens is not None:
+                        cache_reported = True
+                        cached_tokens += res.usage.cached_tokens
             except MaxStepsExceeded:
                 status = RunStatus.MAX_STEPS_EXCEEDED.value
+            except BudgetExceededError as exc:
+                status = RunStatus.BUDGET_EXCEEDED.value
+                final_output = f"[BudgetExceeded] {exc}"
+            except LoopAbortError as exc:
+                status = RunStatus.ABORTED_LOOP.value
+                final_output = f"[LoopAbort] {exc}"
+            except RecoveryConflictError as exc:
+                status = RunStatus.PAUSED_RECONCILIATION.value
+                final_output = f"[RecoveryConflict] {exc}"
             except ModelError as exc:
                 status = RunStatus.FAILED.value
                 final_output = f"[ModelError] {exc}"
@@ -277,11 +296,18 @@ class BenchmarkRunner:
                 status = RunStatus.FAILED.value
                 final_output = f"[UnexpectedError] {type(exc).__name__}: {exc}"
             finally:
+                cleanup()
                 await model.aclose()
 
             wall_time_ms = round((time.perf_counter() - start) * 1000.0, 2)
             trace_summary = summarize_trace(recorder.events)
-            # Reconcile token/step counters if run failed partway through
+            compactions_count = sum(1 for ev in recorder.events if ev.event == EventType.CONTEXT_MODIFY)
+            if not cache_reported:
+                cache_reported = any(
+                    ev.event == EventType.MODEL_GENERATE and ev.cached_tokens is not None
+                    for ev in recorder.events
+                )
+
             if status != RunStatus.COMPLETED.value:
                 total_steps = max(total_steps, trace_summary.steps)
                 total_tool_calls = max(total_tool_calls, trace_summary.tool_calls)
@@ -295,6 +321,17 @@ class BenchmarkRunner:
                 final_output=final_output,
                 run_status=status,
             )
+
+        constraint_checks = [
+            c
+            for c in eval_outcome.checks
+            if c.name.startswith(("file_exact:", "output_not_contains:", "expect_no_tool_calls"))
+        ]
+        had_error = (
+            trace_summary.failed_tool_calls > 0
+            or trace_summary.errors > 0
+            or status != RunStatus.COMPLETED.value
+        )
 
         total_tokens = input_tokens + output_tokens
         estimated_cost = self.budget.estimate_cost(input_tokens, output_tokens)
@@ -319,6 +356,11 @@ class BenchmarkRunner:
             total_tokens=total_tokens,
             wall_time_ms=wall_time_ms,
             estimated_cost=estimated_cost,
+            had_error=had_error,
+            constraint_checks_total=len(constraint_checks),
+            constraint_checks_passed=sum(1 for c in constraint_checks if c.passed),
+            cache_reported=cache_reported,
+            compactions_count=compactions_count,
             trace_file=str(trace_file),
             final_output=final_output,
         )
@@ -379,17 +421,16 @@ class BenchmarkRunner:
             }
 
         total_runs = len(trials)
-        total_passed_runs = sum(1 for t in trials if t.passed)
-        task_success_rate = round(total_passed_runs / total_runs, 4) if total_runs else 0.0
         pass_all_rate = (
             round(sum(1 for ts in task_summaries if ts.pass_all) / len(task_summaries), 4)
             if task_summaries
             else 0.0
         )
+        ten = compute_ten_metrics(trials, pass_all_rate=pass_all_rate)
 
         return BaselineReport(
             experiment_id=self.experiment_id,
-            harness_version="V0",
+            harness_version=self.profile.name,
             model=self.model_name,
             dataset_version=dataset_version,
             suite=suite_name,
@@ -397,16 +438,19 @@ class BenchmarkRunner:
             repeats=repeats,
             total_tasks=len(task_summaries),
             total_runs=total_runs,
-            task_success_rate=task_success_rate,
-            pass_all_rate=pass_all_rate,
-            total_input_tokens=sum(t.input_tokens for t in trials),
-            total_output_tokens=sum(t.output_tokens for t in trials),
+            task_success_rate=ten.task_success_rate,
+            pass_all_rate=ten.pass_all_rate,
+            total_input_tokens=ten.input_tokens,
+            total_output_tokens=ten.output_tokens,
             total_cached_tokens=sum(t.cached_tokens for t in trials),
-            total_tokens=sum(t.total_tokens for t in trials),
-            total_tool_calls=sum(t.tool_calls for t in trials),
-            total_invalid_tool_calls=sum(t.invalid_tool_calls for t in trials),
-            total_wall_time_ms=round(sum(t.wall_time_ms for t in trials), 2),
+            total_tokens=ten.input_tokens + ten.output_tokens,
+            total_tool_calls=ten.tool_calls,
+            total_invalid_tool_calls=ten.invalid_calls,
+            total_wall_time_ms=ten.wall_time_ms,
             total_estimated_cost=round(sum(t.estimated_cost for t in trials), 6),
+            recovery_rate=ten.recovery_rate,
+            constraint_retention=ten.constraint_retention,
+            cache_hit_rate=ten.cache_hit_rate,
             budget_stopped=budget_stopped,
             budget_stop_reason=budget_stop_reason,
             category_breakdown=category_breakdown,
@@ -447,6 +491,9 @@ def render_baseline_markdown(report: BaselineReport) -> str:
         f"| Total Tokens | {report.total_tokens:,} (in={report.total_input_tokens:,}, out={report.total_output_tokens:,}, cached={report.total_cached_tokens:,}) |",
         f"| Tool Calls (Invalid) | {report.total_tool_calls} ({report.total_invalid_tool_calls}) |",
         f"| Total Wall Time | {report.total_wall_time_ms / 1000.0:.2f}s |",
+        f"| Recovery Rate | {f'{report.recovery_rate * 100:.1f}%' if report.recovery_rate is not None else 'N/A'} |",
+        f"| Constraint Retention | {f'{report.constraint_retention * 100:.1f}%' if report.constraint_retention is not None else 'N/A'} |",
+        f"| Cache Hit Rate | {f'{report.cache_hit_rate * 100:.1f}%' if report.cache_hit_rate is not None else 'N/A'} |",
         f"| Estimated Cost | {report.total_estimated_cost:.4f} |",
     ]
 

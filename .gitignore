@@ -10,3 +10,4 @@ venv/
 project.md
 /docs/architecture.md
 /examples/sample_workspace/summary.md
+experiments/results/

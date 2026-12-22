@@ -91,6 +91,11 @@ class TrialResult(BaseModel):
     total_tokens: int = 0
     wall_time_ms: float = 0.0
     estimated_cost: float = 0.0
+    had_error: bool = False
+    constraint_checks_total: int = 0
+    constraint_checks_passed: int = 0
+    cache_reported: bool = False
+    compactions_count: int = 0
     trace_file: str | None = None
     final_output: str | None = None
 
@@ -135,6 +140,9 @@ class BaselineReport(BaseModel):
     total_invalid_tool_calls: int
     total_wall_time_ms: float
     total_estimated_cost: float
+    recovery_rate: float | None = None
+    constraint_retention: float | None = None
+    cache_hit_rate: float | None = None
     budget_stopped: bool = False
     budget_stop_reason: str | None = None
     category_breakdown: dict[str, dict[str, Any]] = Field(default_factory=dict)
