@@ -1,0 +1,10 @@
+sample_id,group,capacity_mah_g,retention_pct,cycles
+S01,baseline,152.4,86.2,100
+S02,baseline,149.8,84.9,100
+S03,baseline,151.1,85.5,100
+S04,coated,168.5,93.1,100
+S05,coated,171.2,94.0,100
+S06,coated,169.4,92.8,100
+S07,doped,162.0,90.4,100
+S08,doped,164.3,91.1,100
+S09,doped,163.5,89.9,100
