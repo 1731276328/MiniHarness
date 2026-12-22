@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
-import { FolderOpen, KeyRound, Shield } from 'lucide-vue-next'
+import { computed, reactive, ref, watch } from 'vue'
+import {
+  Check,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  KeyRound,
+  RefreshCw,
+  Shield,
+  Sparkles,
+} from 'lucide-vue-next'
 import { useAppStore, type AppearanceMode } from '@/stores/app'
 import { pickWorkspaceDir } from '@/lib/tauri'
 import type {
@@ -21,10 +30,25 @@ const saving = ref(false)
 const saveMessage = ref<string | null>(null)
 const saveError = ref<string | null>(null)
 
+const showApiKey = ref(false)
+const clearApiKeyRequested = ref(false)
+const fetchedModels = ref<string[]>([])
+const fetchStatus = ref<string | null>(null)
+const fetchOk = ref<boolean | null>(null)
+const isFetching = ref(false)
+const modelSearch = ref('')
+
+const PROVIDER_PRESETS = [
+  { label: 'OpenAI', url: 'https://api.openai.com/v1' },
+  { label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
+  { label: 'Qwen / DashScope', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
+  { label: 'Ollama (Local)', url: 'http://127.0.0.1:11434/v1' },
+]
+
 const form = reactive({
   base_url: 'https://api.openai.com/v1',
   model: 'gpt-4o-mini',
-  modelsText: '',
   api_key: '',
   temperature: 0,
   timeout_seconds: 60,
@@ -49,13 +73,20 @@ watch(
   () => app.settingsOpen,
   (open) => {
     if (!open || !app.settings) return
+    activeSection.value = 'model'
     saveMessage.value = null
     saveError.value = null
+    fetchStatus.value = null
+    fetchOk.value = null
+    showApiKey.value = false
+    clearApiKeyRequested.value = false
+    modelSearch.value = ''
+
     const s = app.settings
     form.base_url = s.base_url
     form.model = s.model
-    form.modelsText = s.available_models.join(', ')
     form.api_key = ''
+    fetchedModels.value = [...s.available_models]
     form.temperature = s.temperature
     form.timeout_seconds = s.timeout_seconds
     form.default_workspace = s.default_workspace
@@ -75,6 +106,43 @@ watch(
     form.approval_required_tools = [...s.approval_required_tools]
   },
 )
+
+const filteredFetchedModels = computed(() => {
+  const q = modelSearch.value.trim().toLowerCase()
+  const base = fetchedModels.value
+  if (!q) return base
+  return base.filter((m) => m.toLowerCase().includes(q))
+})
+
+function applyPreset(url: string): void {
+  form.base_url = url
+  fetchStatus.value = null
+  fetchOk.value = null
+}
+
+async function handleFetchModels(): Promise<void> {
+  if (isFetching.value) return
+  isFetching.value = true
+  fetchStatus.value = null
+  fetchOk.value = null
+  try {
+    const resp = await app.fetchRemoteModels({
+      base_url: form.base_url.trim(),
+      api_key: form.api_key.trim() || undefined,
+      save: false,
+    })
+    fetchOk.value = resp.ok
+    fetchStatus.value = resp.message
+    if (resp.ok && resp.models.length > 0) {
+      fetchedModels.value = resp.models
+      if (!form.model.trim() || !resp.models.includes(form.model.trim())) {
+        form.model = resp.models[0]
+      }
+    }
+  } finally {
+    isFetching.value = false
+  }
+}
 
 function toolPolicyState(tool: string): 'allow' | 'approval' | 'deny' {
   if (form.denied_tools.includes(tool)) return 'deny'
@@ -99,19 +167,21 @@ async function handleSave(): Promise<void> {
   saveMessage.value = null
   saveError.value = null
   try {
-    const models = form.modelsText
-      .split(',')
-      .map((m) => m.trim())
-      .filter(Boolean)
+    const modelsList = Array.from(
+      new Set(
+        [form.model.trim(), ...fetchedModels.value].filter((m) => m.length > 0),
+      ),
+    )
     const maxRunTokens = form.max_run_tokens.trim()
       ? Math.max(500, Math.round(Number(form.max_run_tokens)))
       : null
 
     await app.saveSettings({
       base_url: form.base_url,
-      model: form.model,
-      available_models: models.length ? models : undefined,
-      api_key: form.api_key.trim() ? form.api_key.trim() : undefined,
+      model: form.model.trim(),
+      available_models: modelsList.length ? modelsList : undefined,
+      api_key: !clearApiKeyRequested.value && form.api_key.trim() ? form.api_key.trim() : undefined,
+      clear_api_key: clearApiKeyRequested.value,
       temperature: form.temperature,
       timeout_seconds: form.timeout_seconds,
       default_workspace: form.default_workspace,
@@ -134,11 +204,18 @@ async function handleSave(): Promise<void> {
       denied_tools: form.denied_tools,
       approval_required_tools: form.approval_required_tools,
     })
+
+    // If user entered a new API key or changed base_url without fetching yet, auto-fetch models in background
+    if ((form.api_key.trim() || form.base_url !== app.settings?.base_url) && !fetchOk.value) {
+      app.fetchRemoteModels({ save: true }).catch(() => {})
+    }
+
     form.api_key = ''
+    clearApiKeyRequested.value = false
     saveMessage.value = 'Settings saved'
     setTimeout(() => {
       app.openSettings(false)
-    }, 350)
+    }, 300)
   } catch (err) {
     saveError.value = (err as Error).message
   } finally {
@@ -147,7 +224,7 @@ async function handleSave(): Promise<void> {
 }
 
 const sectionOptions = [
-  { value: 'model' as const, label: 'Model & Workspace' },
+  { value: 'model' as const, label: 'API & Models' },
   { value: 'harness' as const, label: 'Harness Defaults' },
   { value: 'security' as const, label: 'Tool Permissions' },
 ]
@@ -163,66 +240,181 @@ const appearanceOptions: Array<{ value: AppearanceMode; label: string }> = [
   <UiDialog
     :open="app.settingsOpen"
     title="Settings"
-    description="Configure LLM endpoint, default WorkspaceGuard directory, Sandbox isolation, and ToolPermissionPolicy."
-    max-width-class="max-w-[600px]"
+    description="Configure custom OpenAI-compatible API endpoint, API Key, model auto-discovery, and Harness policies."
+    max-width-class="max-w-[640px]"
     @update:open="app.openSettings($event)"
   >
     <div class="p-5 space-y-4">
       <UiSegmentedControl v-model="activeSection" :options="sectionOptions" full-width />
 
-      <!-- SECTION 1: MODEL & WORKSPACE -->
-      <div v-if="activeSection === 'model'" class="space-y-3.5 text-[12.5px]">
-        <div class="grid grid-cols-2 gap-3">
-          <div class="space-y-1">
-            <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">API Base URL</label>
-            <input
-              v-model="form.base_url"
-              type="text"
-              class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 px-2.5 font-mono-code text-[11.5px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
-            />
+      <!-- SECTION 1: API & MODELS -->
+      <div v-if="activeSection === 'model'" class="space-y-3.5 text-[12.5px] max-h-[65vh] overflow-y-auto pr-0.5">
+        <!-- Quick Provider Presets -->
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-medium text-[var(--text-secondary)]">
+            Provider Presets (OpenAI-Compatible)
           </div>
-          <div class="space-y-1">
-            <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">Default Model</label>
-            <input
-              v-model="form.model"
-              type="text"
-              class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 px-2.5 font-mono-code text-[11.5px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
-            />
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="preset in PROVIDER_PRESETS"
+              :key="preset.label"
+              type="button"
+              class="rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer hairline-all"
+              :class="
+                form.base_url.trim().replace(/\/+$/, '') === preset.url
+                  ? 'bg-[var(--accent-blue-soft)] text-[var(--accent-blue)]'
+                  : 'bg-[var(--bg-subtle)]/70 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              "
+              @click="applyPreset(preset.url)"
+            >
+              {{ preset.label }}
+            </button>
           </div>
         </div>
 
+        <!-- Custom API Base URL -->
         <div class="space-y-1">
-          <div class="flex items-center justify-between">
+          <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">
+            API Base URL
+          </label>
+          <input
+            v-model="form.base_url"
+            type="text"
+            placeholder="https://api.openai.com/v1"
+            class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 px-2.5 font-mono-code text-[11.5px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+          />
+        </div>
+
+        <!-- Custom API Key with show/hide & clear -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between gap-2">
             <label class="text-[11.5px] font-medium text-[var(--text-secondary)] flex items-center gap-1">
               <KeyRound class="h-3 w-3" />
               API Key
             </label>
-            <span v-if="app.settings?.has_api_key" class="font-mono-code text-[11px] text-[var(--accent-green)]">
-              Configured ({{ app.settings.api_key_masked }})
-            </span>
-            <span v-else class="text-[11px] text-[var(--accent-orange)]">Not set</span>
+            <div class="flex items-center gap-2 text-[11px]">
+              <span
+                v-if="app.settings?.has_api_key && !clearApiKeyRequested"
+                class="font-mono-code text-[var(--accent-green)]"
+              >
+                Saved ({{ app.settings.api_key_masked }})
+              </span>
+              <span v-else-if="clearApiKeyRequested" class="text-[var(--accent-orange)]">
+                Will clear on save
+              </span>
+              <span v-else class="text-[var(--accent-orange)]">Not configured</span>
+              <button
+                v-if="app.settings?.has_api_key && !clearApiKeyRequested"
+                type="button"
+                class="text-[var(--accent-red)] hover:underline cursor-pointer"
+                @click="clearApiKeyRequested = true"
+              >
+                Clear
+              </button>
+            </div>
           </div>
-          <input
-            v-model="form.api_key"
-            type="password"
-            autocomplete="off"
-            placeholder="Leave blank to keep existing API key"
-            class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 px-2.5 font-mono-code text-[11.5px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
-          />
+          <div class="relative flex items-center">
+            <input
+              v-model="form.api_key"
+              :type="showApiKey ? 'text' : 'password'"
+              autocomplete="off"
+              :placeholder="
+                app.settings?.has_api_key && !clearApiKeyRequested
+                  ? 'Enter a new API key to replace the saved key…'
+                  : 'sk-… (leave empty for keyless local endpoints like Ollama)'
+              "
+              class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 pl-2.5 pr-9 font-mono-code text-[11.5px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+              @input="clearApiKeyRequested = false"
+            />
+            <button
+              type="button"
+              class="absolute right-2 h-6 w-6 rounded-[5px] inline-flex items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer"
+              :title="showApiKey ? 'Hide API Key' : 'Show API Key'"
+              @click="showApiKey = !showApiKey"
+            >
+              <EyeOff v-if="showApiKey" class="h-3.5 w-3.5" />
+              <Eye v-else class="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
-        <div class="space-y-1">
-          <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">
-            Model Switcher List (comma-separated)
-          </label>
+        <!-- Model Selection + Auto Fetch Models -->
+        <div class="rounded-[10px] bg-[var(--bg-subtle)]/55 p-3 space-y-2.5 hairline-all">
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-[11.5px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+              <Sparkles class="h-3.5 w-3.5 text-[var(--accent-blue)]" />
+              Active Model
+            </label>
+            <UiButton
+              variant="secondary"
+              size="xs"
+              :disabled="isFetching || !form.base_url.trim()"
+              @click="handleFetchModels"
+            >
+              <RefreshCw class="h-3 w-3" :class="isFetching ? 'animate-spin' : ''" />
+              {{ isFetching ? 'Fetching /models…' : 'Auto-Fetch Models' }}
+            </UiButton>
+          </div>
+
+          <!-- Selected / Custom Model Input -->
           <input
-            v-model="form.modelsText"
+            v-model="form.model"
             type="text"
-            class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 px-2.5 font-mono-code text-[11.5px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+            placeholder="Pick from list below or type any model ID…"
+            class="w-full h-8 rounded-[8px] bg-[var(--bg-card)] px-2.5 font-mono-code text-[11.5px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
           />
+
+          <!-- Fetch Result Feedback -->
+          <div
+            v-if="fetchStatus"
+            class="rounded-[7px] px-2.5 py-1.5 text-[11.5px]"
+            :style="{
+              backgroundColor: fetchOk
+                ? 'var(--accent-green-soft)'
+                : 'var(--accent-orange-soft)',
+              color: fetchOk ? 'var(--accent-green)' : 'var(--accent-orange)',
+            }"
+          >
+            {{ fetchStatus }}
+          </div>
+
+          <!-- Interactive Searchable Model Picker -->
+          <div v-if="fetchedModels.length > 0" class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                Available Models ({{ fetchedModels.length }})
+              </span>
+              <input
+                v-if="fetchedModels.length > 6"
+                v-model="modelSearch"
+                type="text"
+                placeholder="Filter models…"
+                class="h-6 w-[170px] rounded-[6px] bg-[var(--bg-card)] px-2 text-[11px] hairline-all outline-none"
+              />
+            </div>
+
+            <div class="max-h-[130px] overflow-y-auto rounded-[8px] bg-[var(--bg-card)] hairline-all divide-y divide-[var(--border-hairline)]">
+              <button
+                v-for="m in filteredFetchedModels"
+                :key="m"
+                type="button"
+                class="w-full px-2.5 py-1.5 flex items-center justify-between text-left text-[11.5px] font-mono-code transition-colors cursor-pointer"
+                :class="
+                  form.model === m
+                    ? 'bg-[var(--bg-selected)] text-[var(--accent-blue)] font-medium'
+                    : 'hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                "
+                @click="form.model = m"
+              >
+                <span class="truncate">{{ m }}</span>
+                <Check v-if="form.model === m" class="h-3.5 w-3.5 shrink-0" />
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div class="space-y-1">
+        <!-- Default Workspace & Sandbox / Appearance -->
+        <div class="space-y-1 pt-1 hairline-t">
           <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">
             Default Workspace Directory
           </label>
@@ -239,7 +431,7 @@ const appearanceOptions: Array<{ value: AppearanceMode; label: string }> = [
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3 pt-1 hairline-t">
+        <div class="grid grid-cols-2 gap-3">
           <div class="space-y-1">
             <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">
               Default Sandbox
@@ -254,7 +446,7 @@ const appearanceOptions: Array<{ value: AppearanceMode; label: string }> = [
               <option value="subprocess">Local Subprocess</option>
             </select>
             <div class="text-[11px] text-[var(--text-tertiary)]">
-              Detected active backend:
+              Detected:
               <span class="font-mono-code">{{ app.settings?.detected_sandbox_backend }}</span>
             </div>
           </div>

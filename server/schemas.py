@@ -160,6 +160,23 @@ class SettingsUpdateRequest(BaseModel):
         return _normalize_sandbox_mode(v)
 
 
+class FetchModelsRequest(BaseModel):
+    """Probe an OpenAI-compatible endpoint to discover available models."""
+
+    base_url: str | None = None
+    api_key: str | None = None
+    save: bool = True
+
+
+class FetchModelsResponse(BaseModel):
+    """Result of auto-fetching models from the configured LLM endpoint."""
+
+    ok: bool
+    models: list[str] = Field(default_factory=list)
+    source_url: str = ""
+    message: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Runs, Execution Stream & Context Snapshots
 # ---------------------------------------------------------------------------
@@ -356,6 +373,27 @@ class SkillToggleRequest(BaseModel):
     enabled: bool
 
 
+class SkillCreateRequest(BaseModel):
+    """Manually author a new progressive ``SKILL.md`` entry under ``skills/``."""
+
+    name: str = Field(..., min_length=1, max_length=64)
+    description: str = Field(..., min_length=1, max_length=500)
+    domain: str = Field(default="general", min_length=1, max_length=64)
+    use_cases: list[str] = Field(default_factory=list)
+    required_tools: list[str] = Field(default_factory=list)
+    instructions: str = Field(..., min_length=1)
+
+
+class SkillUpdateRequest(BaseModel):
+    """Update frontmatter metadata and/or Markdown body of an existing skill."""
+
+    description: str | None = Field(default=None, min_length=1, max_length=500)
+    domain: str | None = Field(default=None, min_length=1, max_length=64)
+    use_cases: list[str] | None = None
+    required_tools: list[str] | None = None
+    instructions: str | None = Field(default=None, min_length=1)
+
+
 # ---------------------------------------------------------------------------
 # Checkpoints & WAL
 # ---------------------------------------------------------------------------
@@ -394,6 +432,8 @@ __all__ = [
     "ContextSnapshot",
     "CreateRunRequest",
     "DesktopSettings",
+    "FetchModelsRequest",
+    "FetchModelsResponse",
     "HarnessOptions",
     "InteractiveDecisionRequest",
     "MemoryChainResponse",
@@ -414,6 +454,7 @@ __all__ = [
     "SandboxMode",
     "SettingsResponse",
     "SettingsUpdateRequest",
+    "SkillCreateRequest",
     "SkillDetailResponse",
     "SkillListItem",
     "SkillListResponse",
@@ -421,6 +462,7 @@ __all__ = [
     "SkillRoutingStrategy",
     "SkillScriptContent",
     "SkillToggleRequest",
+    "SkillUpdateRequest",
     "StructuredTaskState",
     "TraceEvent",
     "TraceSummary",

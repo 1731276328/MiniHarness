@@ -1,13 +1,59 @@
 <script setup lang="ts">
-import { onMounted, watch } from 'vue'
-import { ArrowUpRight, Code2, RefreshCw, Search, Sparkles } from 'lucide-vue-next'
+import { onMounted, reactive, ref, watch } from 'vue'
+import {
+  ArrowUpRight,
+  Code2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-vue-next'
+import { useAppStore } from '@/stores/app'
 import { useSkillsStore } from '@/stores/skills'
 import { revealInFinder } from '@/lib/tauri'
+import type { SkillListItem } from '@/lib/types'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiSwitch from '@/components/ui/UiSwitch.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
+import UiSegmentedControl from '@/components/ui/UiSegmentedControl.vue'
+import MarkdownRenderer from '@/components/ui/MarkdownRenderer.vue'
 
+const app = useAppStore()
 const store = useSkillsStore()
+
+const editorOpen = ref(false)
+const editingName = ref<string | null>(null)
+const mdTab = ref<'write' | 'preview'>('write')
+const submitting = ref(false)
+const formError = ref<string | null>(null)
+const fileInputRef = ref<HTMLInputElement | null>(null)
+
+const DEFAULT_MD_TEMPLATE = `# Workflow
+
+1. Inspect relevant workspace files first before making changes.
+2. Execute targeted verification steps and summarize results clearly.
+
+## Guidelines
+- Keep outputs structured and concise.
+- Report any assumptions or caveats explicitly.`
+
+const form = reactive({
+  name: '',
+  domain: 'general',
+  description: '',
+  useCasesText: '',
+  requiredTools: ['read_file'] as string[],
+  instructions: DEFAULT_MD_TEMPLATE,
+})
+
+const mdTabOptions = [
+  { value: 'write' as const, label: 'Write SKILL.md' },
+  { value: 'preview' as const, label: 'Preview' },
+]
 
 let timer: ReturnType<typeof setTimeout> | null = null
 watch(
@@ -21,6 +67,163 @@ watch(
 onMounted(() => {
   store.fetchSkills()
 })
+
+const selectableTools = () =>
+  app.settings?.available_tools ?? [
+    'list_files',
+    'read_file',
+    'write_file',
+    'search_files',
+    'run_python',
+    'run_shell',
+    'calculate',
+  ]
+
+function toggleRequiredTool(tool: string): void {
+  if (form.requiredTools.includes(tool)) {
+    form.requiredTools = form.requiredTools.filter((t) => t !== tool)
+  } else {
+    form.requiredTools = [...form.requiredTools, tool]
+  }
+}
+
+function openCreate(): void {
+  editingName.value = null
+  mdTab.value = 'write'
+  formError.value = null
+  form.name = ''
+  form.domain = 'general'
+  form.description = ''
+  form.useCasesText = ''
+  form.requiredTools = ['read_file']
+  form.instructions = DEFAULT_MD_TEMPLATE
+  editorOpen.value = true
+}
+
+async function openEdit(item: SkillListItem, ev: Event): Promise<void> {
+  ev.stopPropagation()
+  formError.value = null
+  mdTab.value = 'write'
+  await store.selectSkill(item.metadata.name)
+  const detail = store.selectedDetail
+  if (!detail) return
+  editingName.value = detail.metadata.name
+  form.name = detail.metadata.name
+  form.domain = detail.metadata.domain
+  form.description = detail.metadata.description
+  form.useCasesText = detail.metadata.use_cases.join(', ')
+  form.requiredTools = [...detail.metadata.required_tools]
+  form.instructions = detail.instructions
+  editorOpen.value = true
+}
+
+async function handleDelete(item: SkillListItem, ev: Event): Promise<void> {
+  ev.stopPropagation()
+  const confirmed = window.confirm(`Delete skill "${item.metadata.name}" and its SKILL.md folder?`)
+  if (!confirmed) return
+  try {
+    await store.deleteSkill(item.metadata.name)
+  } catch (err) {
+    store.error = (err as Error).message
+  }
+}
+
+function triggerImportMd(): void {
+  fileInputRef.value?.click()
+}
+
+async function handleImportFile(ev: Event): Promise<void> {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+
+  const raw = await file.text()
+  const lines = raw.split(/\r?\n/)
+  if (lines[0]?.trim() === '---') {
+    const endIdx = lines.slice(1).findIndex((l) => l.trim() === '---')
+    if (endIdx !== -1) {
+      const fmLines = lines.slice(1, endIdx + 1)
+      const body = lines.slice(endIdx + 2).join('\n').trim()
+      const fm: Record<string, string> = {}
+      for (const line of fmLines) {
+        const idx = line.indexOf(':')
+        if (idx > 0) {
+          fm[line.slice(0, idx).trim().toLowerCase()] = line.slice(idx + 1).trim()
+        }
+      }
+      if (!editingName.value && fm.name) form.name = fm.name
+      if (fm.description) form.description = fm.description
+      if (fm.domain) form.domain = fm.domain
+      if (fm.use_cases) {
+        form.useCasesText = fm.use_cases.replace(/^\[|\]$/g, '').trim()
+      }
+      if (fm.required_tools) {
+        form.requiredTools = fm.required_tools
+          .replace(/^\[|\]$/g, '')
+          .split(',')
+          .map((t) => t.trim().replace(/^['"]|['"]$/g, ''))
+          .filter(Boolean)
+      }
+      if (body) form.instructions = body
+      return
+    }
+  }
+
+  // Plain markdown file without frontmatter
+  if (!editingName.value && !form.name.trim()) {
+    form.name = file.name.replace(/\.(md|markdown|txt)$/i, '').replace(/[^a-zA-Z0-9._-]/g, '-')
+  }
+  form.instructions = raw.trim()
+}
+
+async function submitSkill(): Promise<void> {
+  formError.value = null
+  const useCases = form.useCasesText
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  if (!editingName.value && !form.name.trim()) {
+    formError.value = 'Skill name is required.'
+    return
+  }
+  if (!form.description.trim()) {
+    formError.value = 'Description is required for Tier-1 discovery.'
+    return
+  }
+  if (!form.instructions.trim()) {
+    formError.value = 'SKILL.md Markdown instructions cannot be empty.'
+    return
+  }
+
+  submitting.value = true
+  try {
+    if (editingName.value) {
+      await store.updateSkill(editingName.value, {
+        description: form.description.trim(),
+        domain: form.domain.trim() || 'general',
+        use_cases: useCases,
+        required_tools: form.requiredTools,
+        instructions: form.instructions.trim(),
+      })
+    } else {
+      await store.createSkill({
+        name: form.name.trim(),
+        description: form.description.trim(),
+        domain: form.domain.trim() || 'general',
+        use_cases: useCases,
+        required_tools: form.requiredTools,
+        instructions: form.instructions.trim(),
+      })
+    }
+    editorOpen.value = false
+  } catch (err) {
+    formError.value = (err as Error).message
+  } finally {
+    submitting.value = false
+  }
+}
 </script>
 
 <template>
@@ -52,11 +255,23 @@ onMounted(() => {
           Open in Finder
           <ArrowUpRight class="h-3.5 w-3.5" />
         </UiButton>
+        <UiButton variant="primary" size="sm" @click="openCreate">
+          <Plus class="h-3.5 w-3.5" />
+          Add Skill
+        </UiButton>
       </div>
     </div>
 
     <!-- Tier-1 Skill Cards Grid -->
-    <div class="flex-1 overflow-y-auto px-6 py-5">
+    <div class="flex-1 overflow-y-auto px-6 py-5 space-y-3">
+      <div
+        v-if="store.error"
+        class="rounded-[10px] px-3.5 py-2.5 text-[12px]"
+        style="background-color: var(--accent-red-soft); color: var(--accent-red)"
+      >
+        {{ store.error }}
+      </div>
+
       <div
         v-if="!store.loading && store.skills.length === 0"
         class="py-16 text-center space-y-2"
@@ -72,7 +287,7 @@ onMounted(() => {
         <div
           v-for="item in store.skills"
           :key="item.metadata.name"
-          class="rounded-[10px] bg-[var(--bg-card)] p-4 hairline-all transition-all cursor-pointer space-y-2.5"
+          class="group rounded-[10px] bg-[var(--bg-card)] p-4 hairline-all transition-all cursor-pointer space-y-2.5"
           :class="[
             store.selectedSkillName === item.metadata.name
               ? 'ring-2 ring-[var(--accent-purple)]/45'
@@ -84,7 +299,7 @@ onMounted(() => {
         >
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
                 <span class="font-mono-code text-[13px] font-semibold truncate">
                   {{ item.metadata.name }}
                 </span>
@@ -95,7 +310,23 @@ onMounted(() => {
               </div>
             </div>
 
-            <div @click.stop>
+            <div class="flex items-center gap-1.5 shrink-0" @click.stop>
+              <button
+                type="button"
+                class="opacity-0 group-hover:opacity-100 h-6 w-6 rounded-[6px] inline-flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
+                title="Edit SKILL.md"
+                @click="openEdit(item, $event)"
+              >
+                <Pencil class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                class="opacity-0 group-hover:opacity-100 h-6 w-6 rounded-[6px] inline-flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--accent-red-soft)] hover:text-[var(--accent-red)] transition-opacity cursor-pointer"
+                title="Delete skill"
+                @click="handleDelete(item, $event)"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+              </button>
               <UiSwitch
                 :model-value="item.enabled"
                 @update:model-value="store.toggleSkill(item.metadata.name, $event)"
@@ -126,5 +357,133 @@ onMounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- Add / Edit Skill Markdown Dialog -->
+    <UiDialog
+      :open="editorOpen"
+      :title="editingName ? `Edit Skill · ${editingName}` : 'Add New Skill (SKILL.md)'"
+      description="Creates a progressive Tier-1/Tier-2 SKILL.md folder inside skills/ and indexes it immediately."
+      max-width-class="max-w-[660px]"
+      @update:open="editorOpen = $event"
+    >
+      <div class="p-5 space-y-3.5 text-[12.5px] max-h-[76vh] overflow-y-auto">
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept=".md,.markdown,.txt"
+          class="hidden"
+          @change="handleImportFile"
+        />
+
+        <!-- Name & Domain -->
+        <div class="grid grid-cols-2 gap-3">
+          <div class="space-y-1">
+            <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">
+              Skill Name (folder slug)
+            </label>
+            <input
+              v-model="form.name"
+              type="text"
+              :disabled="Boolean(editingName)"
+              placeholder="e.g. sql-query-audit"
+              class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 px-2.5 font-mono-code text-[11.5px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35 disabled:opacity-55"
+            />
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">Domain</label>
+            <input
+              v-model="form.domain"
+              type="text"
+              placeholder="data / coding / research / general"
+              class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 px-2.5 text-[12px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+            />
+          </div>
+        </div>
+
+        <!-- Description -->
+        <div class="space-y-1">
+          <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">
+            Tier-1 Description (indexed for skill discovery)
+          </label>
+          <input
+            v-model="form.description"
+            type="text"
+            placeholder="Concise summary of when the Agent should discover and load this skill…"
+            class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 px-2.5 text-[12px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+          />
+        </div>
+
+        <!-- Use cases -->
+        <div class="space-y-1">
+          <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">
+            Use Cases (comma-separated, optional)
+          </label>
+          <input
+            v-model="form.useCasesText"
+            type="text"
+            placeholder="audit SQL migrations, explain query plans, optimize indexes"
+            class="w-full h-8 rounded-[8px] bg-[var(--bg-subtle)]/70 px-2.5 text-[12px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+          />
+        </div>
+
+        <!-- Required Tools pills -->
+        <div class="space-y-1.5">
+          <label class="text-[11.5px] font-medium text-[var(--text-secondary)]">
+            Required Tools
+          </label>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="tool in selectableTools()"
+              :key="tool"
+              type="button"
+              class="rounded-full px-2.5 py-0.5 font-mono-code text-[11px] transition-colors cursor-pointer hairline-all"
+              :class="
+                form.requiredTools.includes(tool)
+                  ? 'bg-[var(--accent-teal-soft)] text-[var(--accent-teal)] font-medium'
+                  : 'bg-[var(--bg-subtle)]/60 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              "
+              @click="toggleRequiredTool(tool)"
+            >
+              {{ tool }}
+            </button>
+          </div>
+        </div>
+
+        <!-- SKILL.md Markdown Editor / Preview -->
+        <div class="space-y-2 pt-1">
+          <div class="flex items-center justify-between gap-2">
+            <UiSegmentedControl v-model="mdTab" :options="mdTabOptions" />
+            <UiButton variant="secondary" size="xs" @click="triggerImportMd">
+              <Upload class="h-3 w-3" />
+              Import .md File
+            </UiButton>
+          </div>
+
+          <textarea
+            v-if="mdTab === 'write'"
+            v-model="form.instructions"
+            rows="10"
+            placeholder="Write Tier-2 SKILL.md Markdown instructions here…"
+            class="w-full rounded-[8px] bg-[var(--bg-code)] p-3 font-mono-code text-[11.5px] leading-relaxed hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
+          />
+
+          <div
+            v-else
+            class="min-h-[200px] max-h-[260px] overflow-y-auto rounded-[8px] bg-[var(--bg-card)] p-3.5 hairline-all"
+          >
+            <MarkdownRenderer :content="form.instructions" />
+          </div>
+        </div>
+
+        <div v-if="formError" class="text-[11.5px] text-[var(--accent-red)]">{{ formError }}</div>
+
+        <div class="flex items-center justify-end gap-2 pt-2 hairline-t">
+          <UiButton variant="ghost" size="md" @click="editorOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" size="md" :disabled="submitting" @click="submitSkill">
+            {{ submitting ? 'Saving…' : editingName ? 'Save SKILL.md' : 'Create Skill' }}
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>

@@ -6,6 +6,7 @@ import type {
   ConflictStrategy,
   ContextSnapshot,
   CreateRunPayload,
+  FetchModelsResponse,
   MemoryChainResponse,
   MemoryEntry,
   MemoryListResponse,
@@ -14,9 +15,11 @@ import type {
   RunListItem,
   SettingsResponse,
   SettingsUpdatePayload,
+  SkillCreatePayload,
   SkillDetailResponse,
   SkillListResponse,
   SkillRoutingStrategy,
+  SkillUpdatePayload,
   WorkspaceFileContentResponse,
   WorkspaceFilesResponse,
 } from './types'
@@ -83,6 +86,17 @@ export class DesktopApiClient {
     return this.request<SettingsResponse>('/api/settings', {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    })
+  }
+
+  fetchModels(payload?: {
+    base_url?: string
+    api_key?: string
+    save?: boolean
+  }): Promise<FetchModelsResponse> {
+    return this.request<FetchModelsResponse>('/api/settings/models/fetch', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
     })
   }
 
@@ -294,6 +308,26 @@ export class DesktopApiClient {
     return this.request(`/api/skills/${encodeURIComponent(skillName)}`, {
       method: 'PATCH',
       body: JSON.stringify({ enabled }),
+    })
+  }
+
+  createSkill(payload: SkillCreatePayload): Promise<SkillDetailResponse> {
+    return this.request<SkillDetailResponse>('/api/skills', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  }
+
+  updateSkill(skillName: string, payload: SkillUpdatePayload): Promise<SkillDetailResponse> {
+    return this.request<SkillDetailResponse>(`/api/skills/${encodeURIComponent(skillName)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    })
+  }
+
+  deleteSkill(skillName: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/api/skills/${encodeURIComponent(skillName)}`, {
+      method: 'DELETE',
     })
   }
 

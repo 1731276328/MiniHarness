@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
-import { FolderOpen, ShieldCheck, Sparkles, Terminal } from 'lucide-vue-next'
+import { FolderOpen, KeyRound, ShieldCheck, Sparkles, Terminal } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useSessionStore } from '@/stores/session'
 import { shortenPath } from '@/lib/utils'
@@ -84,6 +84,19 @@ function useStarter(prompt: string): void {
               <ShieldCheck class="h-3.5 w-3.5 text-[var(--accent-green)]" />
               <span>WAL Checkpoints · {{ app.harnessOptions.context_strategy }}</span>
             </span>
+          </div>
+
+          <!-- Inline API Key Configuration Nudge when unconfigured -->
+          <div v-if="app.settings && !app.settings.has_api_key" class="flex justify-center">
+            <button
+              type="button"
+              class="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-opacity hover:opacity-90 cursor-pointer"
+              style="background-color: var(--accent-orange-soft); color: var(--accent-orange)"
+              @click="app.openSettings(true)"
+            >
+              <KeyRound class="h-3.5 w-3.5" />
+              <span>Configure API Endpoint, Key & Fetch Models →</span>
+            </button>
           </div>
 
           <!-- Subtle Starter Suggestions -->

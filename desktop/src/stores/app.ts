@@ -2,7 +2,12 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api } from '@/lib/api'
 import { getBackendConnection, pickWorkspaceDir, restartBackend } from '@/lib/tauri'
-import type { HarnessOptions, SettingsResponse, SettingsUpdatePayload } from '@/lib/types'
+import type {
+  FetchModelsResponse,
+  HarnessOptions,
+  SettingsResponse,
+  SettingsUpdatePayload,
+} from '@/lib/types'
 
 export type NavView = 'workspace' | 'memory' | 'skills' | 'checkpoints'
 export type AppearanceMode = 'system' | 'light' | 'dark'
@@ -38,6 +43,9 @@ export const useAppStore = defineStore('app', () => {
   const currentModel = ref('gpt-4o-mini')
   const harnessOptions = ref<HarnessOptions>({ ...DEFAULT_HARNESS })
   const appearance = ref<AppearanceMode>('system')
+  const fetchingModels = ref(false)
+  const modelsFetchStatus = ref<string | null>(null)
+  const modelsFetchOk = ref<boolean | null>(null)
 
   function applyAppearance(mode: AppearanceMode): void {
     appearance.value = mode
@@ -75,6 +83,10 @@ export const useAppStore = defineStore('app', () => {
       backendConnected.value = true
       backendError.value = null
       await loadSettings()
+      // Silently attempt to refresh available models on startup when API key is configured
+      if (settings.value?.has_api_key) {
+        fetchRemoteModels({ save: true }).catch(() => {})
+      }
       return true
     } catch (err) {
       backendConnected.value = false
@@ -92,6 +104,10 @@ export const useAppStore = defineStore('app', () => {
       backendConnected.value = true
       backendError.value = null
       await loadSettings()
+      // Silently attempt to refresh available models on startup when API key is configured
+      if (settings.value?.has_api_key) {
+        fetchRemoteModels({ save: true }).catch(() => {})
+      }
       return true
     } catch (err) {
       backendConnected.value = false
@@ -119,6 +135,54 @@ export const useAppStore = defineStore('app', () => {
     }
     harnessOptions.value = { ...updated.harness }
     return updated
+  }
+
+  async function selectModel(model: string): Promise<void> {
+    const trimmed = model.trim()
+    if (!trimmed) return
+    currentModel.value = trimmed
+    if (settings.value) {
+      if (!settings.value.available_models.includes(trimmed)) {
+        settings.value.available_models = [trimmed, ...settings.value.available_models]
+      }
+      try {
+        await saveSettings({ model: trimmed })
+      } catch {
+        // keep optimistic local selection even if backend temporarily offline
+      }
+    }
+  }
+
+  async function fetchRemoteModels(options?: {
+    base_url?: string
+    api_key?: string
+    save?: boolean
+  }): Promise<FetchModelsResponse> {
+    fetchingModels.value = true
+    modelsFetchStatus.value = null
+    modelsFetchOk.value = null
+    try {
+      const resp = await api.fetchModels(options)
+      modelsFetchOk.value = resp.ok
+      modelsFetchStatus.value = resp.message
+      if (resp.ok && resp.models.length > 0 && settings.value) {
+        settings.value = {
+          ...settings.value,
+          available_models: resp.models,
+        }
+        if (!currentModel.value) {
+          currentModel.value = resp.models[0]
+        }
+      }
+      return resp
+    } catch (err) {
+      const message = (err as Error).message || 'Failed to fetch models.'
+      modelsFetchOk.value = false
+      modelsFetchStatus.value = message
+      return { ok: false, models: settings.value?.available_models ?? [], source_url: '', message }
+    } finally {
+      fetchingModels.value = false
+    }
   }
 
   async function chooseWorkspace(): Promise<string | null> {
@@ -158,11 +222,16 @@ export const useAppStore = defineStore('app', () => {
     currentModel,
     harnessOptions,
     appearance,
+    fetchingModels,
+    modelsFetchStatus,
+    modelsFetchOk,
     applyAppearance,
     bootstrap,
     reconnectBackend,
     loadSettings,
     saveSettings,
+    selectModel,
+    fetchRemoteModels,
     chooseWorkspace,
     setView,
     toggleSidebar,

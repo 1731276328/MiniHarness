@@ -1,7 +1,12 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api } from '@/lib/api'
-import type { SkillDetailResponse, SkillListItem } from '@/lib/types'
+import type {
+  SkillCreatePayload,
+  SkillDetailResponse,
+  SkillListItem,
+  SkillUpdatePayload,
+} from '@/lib/types'
 import { useAppStore } from './app'
 
 export const useSkillsStore = defineStore('skills', () => {
@@ -69,6 +74,33 @@ export const useSkillsStore = defineStore('skills', () => {
     }
   }
 
+  async function createSkill(payload: SkillCreatePayload): Promise<SkillDetailResponse> {
+    const created = await api.createSkill(payload)
+    await fetchSkills()
+    selectedSkillName.value = created.metadata.name
+    selectedDetail.value = created
+    const app = useAppStore()
+    app.toggleInspector(true)
+    return created
+  }
+
+  async function updateSkill(name: string, payload: SkillUpdatePayload): Promise<SkillDetailResponse> {
+    const updated = await api.updateSkill(name, payload)
+    await fetchSkills()
+    selectedSkillName.value = updated.metadata.name
+    selectedDetail.value = updated
+    return updated
+  }
+
+  async function deleteSkill(name: string): Promise<void> {
+    await api.deleteSkill(name)
+    if (selectedSkillName.value === name) {
+      selectedSkillName.value = null
+      selectedDetail.value = null
+    }
+    await fetchSkills()
+  }
+
   return {
     skillsDir,
     skills,
@@ -82,5 +114,8 @@ export const useSkillsStore = defineStore('skills', () => {
     refreshCatalog,
     selectSkill,
     toggleSkill,
+    createSkill,
+    updateSkill,
+    deleteSkill,
   }
 })

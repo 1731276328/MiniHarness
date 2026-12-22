@@ -623,3 +623,153 @@ async def test_checkpoint_wal_query_and_resume_reconciliation(
         assert wal_after["actions"][0]["status"] == ActionJournalStatus.RECONCILED_SKIPPED.value
         assert not (workspace_dir / "log.txt").exists()
     app.state.manager.close()
+
+
+async def test_settings_custom_api_and_auto_fetch_models(
+    tmp_path: Path,
+    workspace_dir: Path,
+    skills_root: Path,
+) -> None:
+    app = create_app(
+        data_dir=tmp_path / "data",
+        skills_dir=skills_root,
+        default_workspace=workspace_dir,
+        auth_token="tok",
+    )
+
+    seen_auth: list[str] = []
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        seen_auth.append(request.headers.get("authorization", ""))
+        if request.headers.get("authorization") != "Bearer sk-custom-123456":
+            return httpx.Response(401, json={"error": "unauthorized"})
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "data": [
+                    {"id": "deepseek-reasoner"},
+                    {"id": "deepseek-chat"},
+                    {"id": "qwen-max"},
+                ],
+            },
+        )
+
+    app.state.http_transport = httpx.MockTransport(_mock_handler)
+    headers = {"Authorization": "Bearer tok"}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Save custom API URL and key
+        upd = await client.patch(
+            "/api/settings",
+            headers=headers,
+            json={
+                "base_url": "https://api.example-llm.test/v1",
+                "api_key": "sk-custom-123456",
+            },
+        )
+        assert upd.status_code == 200
+        assert upd.json()["has_api_key"] is True
+        assert upd.json()["base_url"] == "https://api.example-llm.test/v1"
+
+        # 2. Auto-fetch models using saved credentials
+        fetched = await client.post(
+            "/api/settings/models/fetch",
+            headers=headers,
+            json={"save": True},
+        )
+        assert fetched.status_code == 200
+        body = fetched.json()
+        assert body["ok"] is True
+        assert body["models"] == ["deepseek-chat", "deepseek-reasoner", "qwen-max"]
+        assert seen_auth[-1] == "Bearer sk-custom-123456"
+
+        # 3. Persisted into settings.available_models
+        after = (await client.get("/api/settings", headers=headers)).json()
+        assert after["available_models"] == ["deepseek-chat", "deepseek-reasoner", "qwen-max"]
+
+        # 4. Wrong key override reports clean 401 failure without crashing
+        bad = await client.post(
+            "/api/settings/models/fetch",
+            headers=headers,
+            json={"api_key": "sk-wrong", "save": False},
+        )
+        assert bad.status_code == 200
+        assert bad.json()["ok"] is False
+        assert "401" in bad.json()["message"]
+    app.state.manager.close()
+
+
+async def test_manual_skill_markdown_crud_and_path_guard(
+    tmp_path: Path,
+    workspace_dir: Path,
+) -> None:
+    custom_skills_dir = tmp_path / "skills"
+    custom_skills_dir.mkdir()
+
+    app = create_app(
+        data_dir=tmp_path / "data",
+        skills_dir=custom_skills_dir,
+        default_workspace=workspace_dir,
+        auth_token="tok",
+    )
+    headers = {"Authorization": "Bearer tok"}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Create a new skill with SKILL.md Markdown
+        created = await client.post(
+            "/api/skills",
+            headers=headers,
+            json={
+                "name": "sql-audit",
+                "domain": "data",
+                "description": "Audit SQL migrations and explain query plans.",
+                "use_cases": ["review migrations", "check missing indexes"],
+                "required_tools": ["read_file", "search_files"],
+                "instructions": "# SQL Audit\n\n1. Inspect `.sql` files.\n2. Flag full table scans.",
+            },
+        )
+        assert created.status_code == 201
+        detail = created.json()
+        assert detail["metadata"]["name"] == "sql-audit"
+        assert detail["metadata"]["domain"] == "data"
+        assert "Flag full table scans." in detail["instructions"]
+        assert (custom_skills_dir / "sql-audit" / "SKILL.md").is_file()
+
+        # 2. Discoverable in Tier-1 listing immediately
+        listing = (await client.get("/api/skills", headers=headers)).json()
+        assert [s["metadata"]["name"] for s in listing["skills"]] == ["sql-audit"]
+
+        # 3. Update SKILL.md Markdown body & metadata
+        updated = await client.put(
+            "/api/skills/sql-audit",
+            headers=headers,
+            json={
+                "description": "Audit PostgreSQL and SQLite queries.",
+                "instructions": "# Updated SQL Audit\n\nCheck EXPLAIN QUERY PLAN.",
+            },
+        )
+        assert updated.status_code == 200
+        assert "EXPLAIN QUERY PLAN" in updated.json()["instructions"]
+        assert updated.json()["metadata"]["description"] == "Audit PostgreSQL and SQLite queries."
+
+        # 4. Reject unsafe / traversal skill names
+        bad_name = await client.post(
+            "/api/skills",
+            headers=headers,
+            json={
+                "name": "../escape",
+                "description": "Invalid path",
+                "instructions": "# nope",
+            },
+        )
+        assert bad_name.status_code == 400
+
+        # 5. Delete skill cleanly
+        deleted = await client.delete("/api/skills/sql-audit", headers=headers)
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] is True
+        assert not (custom_skills_dir / "sql-audit").exists()
+        listing_after = (await client.get("/api/skills", headers=headers)).json()
+        assert listing_after["skills"] == []
+    app.state.manager.close()

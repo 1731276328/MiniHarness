@@ -85,6 +85,30 @@ export interface SettingsUpdatePayload {
   disabled_skills?: string[]
 }
 
+export interface FetchModelsResponse {
+  ok: boolean
+  models: string[]
+  source_url: string
+  message: string
+}
+
+export interface SkillCreatePayload {
+  name: string
+  description: string
+  domain?: string
+  use_cases?: string[]
+  required_tools?: string[]
+  instructions: string
+}
+
+export interface SkillUpdatePayload {
+  description?: string
+  domain?: string
+  use_cases?: string[]
+  required_tools?: string[]
+  instructions?: string
+}
+
 export interface BudgetReport {
   system_tokens: number
   tools_tokens: number
