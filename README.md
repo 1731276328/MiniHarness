@@ -1,5 +1,10 @@
 # MiniHarness
 
+<p align="left">
+  <a href="README.md"><img alt="English" src="https://img.shields.io/badge/Language-English-2563eb?style=for-the-badge"></a>
+  <a href="README.zh-CN.md"><img alt="简体中文" src="https://img.shields.io/badge/切换语言-简体中文-16a34a?style=for-the-badge"></a>
+</p>
+
 A lightweight, framework-free general-purpose **Agent Runtime & Experimentation Platform** built in Python 3.12+.
 
 MiniHarness implements the full Agent control plane from scratch—without LangChain, LangGraph, AutoGen, CrewAI, or AgentScope—and cleanly separates **core runtime library code** (`src/harness/`), **benchmarks & experiments** (`experiments/`), and **automated test suites** (`tests/`).
