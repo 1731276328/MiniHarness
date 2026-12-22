@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from benchmarks.models import BaselineReport, TrialResult
+from experiments.benchmarks.models import BaselineReport, TrialResult
 
 
 class TenMetricsSummary(BaseModel):

@@ -8,28 +8,30 @@ from typing import Any
 
 import pytest
 
-from benchmarks import (
+from experiments.benchmarks import (
     BUILTIN_PROFILES,
     BenchmarkSuite,
     BenchmarkTask,
     BudgetConfig,
     DatasetSplit,
-    ExperimentMatrixConfig,
-    ExperimentRunner,
     HarnessProfile,
-    analyze_failed_trials,
     compute_ten_metrics,
     estimate_budget_from_pilot,
     estimate_experiment_budget,
     get_profile,
     load_tasks,
 )
+from experiments.runners.matrix_experiment import (
+    ExperimentMatrixConfig,
+    ExperimentRunner,
+    analyze_failed_trials,
+)
 from harness.config import SandboxConfig, SandboxMode
 from harness.exceptions import ModelTimeoutError
 from harness.messages import FinishReason, Message, ModelResponse, ToolCall
 from harness.models.base import BaseModelAdapter
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 class _QueuedModel(BaseModelAdapter):

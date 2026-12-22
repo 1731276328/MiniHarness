@@ -14,8 +14,8 @@ from typing import Any, Callable, ClassVar
 
 from pydantic import BaseModel, Field, create_model
 
-from benchmarks.adapters.base import BaseBenchmarkAdapter, TaskEnvironment
-from benchmarks.models import BenchmarkTask
+from experiments.benchmarks.adapters.base import BaseBenchmarkAdapter, TaskEnvironment
+from experiments.benchmarks.models import BenchmarkTask
 from harness.exceptions import ToolExecutionError
 from harness.tools.base import BaseTool
 from harness.tools.registry import ToolRegistry

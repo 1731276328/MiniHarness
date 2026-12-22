@@ -26,7 +26,7 @@ from harness.context import (
     mark_non_compressible,
     measure_budget,
 )
-from harness.context.experiment import run_compaction_comparison
+from experiments.runners.context_compaction import run_compaction_comparison
 from harness.interfaces import ContextManager
 from harness.messages import FinishReason, Message, ModelResponse, Role, ToolCall
 from harness.models.base import BaseModelAdapter

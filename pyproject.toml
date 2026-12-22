@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "miniharness"
-version = "0.1.0"
-description = "MiniHarness — Lightweight general-purpose Agent runtime and experimentation harness (Phase 1)"
+version = "0.6.0"
+description = "MiniHarness — Lightweight framework-free Agent runtime and experimentation platform"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -23,16 +23,36 @@ dev = [
 [project.scripts]
 miniharness = "main:main"
 miniharness-trace = "harness.tracing.viewer:main"
-miniharness-bench = "benchmarks.runner:main"
-miniharness-context-exp = "harness.context.experiment:main"
-miniharness-skill-bench = "harness.skills.benchmark:main"
-miniharness-exp = "benchmarks.experiments:main"
+miniharness-bench = "experiments.benchmarks.runner:main"
+miniharness-exp = "experiments.runners.matrix_experiment:main"
+miniharness-context-exp = "experiments.runners.context_compaction:main"
+miniharness-memory-exp = "experiments.runners.memory_retrieval:main"
+miniharness-skill-bench = "experiments.runners.skill_scalability:main"
+miniharness-runtime-exp = "experiments.runners.runtime_reliability:main"
 
-[tool.setuptools.packages.find]
-include = ["harness*", "benchmarks*"]
+[tool.setuptools]
+packages = [
+    "harness",
+    "harness.models",
+    "harness.tools",
+    "harness.tools.builtin",
+    "harness.tracing",
+    "harness.context",
+    "harness.memory",
+    "harness.skills",
+    "harness.runtime",
+    "experiments",
+    "experiments.benchmarks",
+    "experiments.benchmarks.adapters",
+    "experiments.runners",
+]
+
+[tool.setuptools.package-dir]
+harness = "src/harness"
+experiments = "experiments"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-pythonpath = ["."]
+pythonpath = ["src", "."]
 testpaths = ["tests"]

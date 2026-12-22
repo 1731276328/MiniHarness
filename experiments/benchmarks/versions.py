@@ -7,8 +7,8 @@ from typing import Callable
 
 from pydantic import BaseModel, Field
 
-from benchmarks.adapters.base import TaskEnvironment
-from benchmarks.models import BenchmarkTask
+from experiments.benchmarks.adapters.base import TaskEnvironment
+from experiments.benchmarks.models import BenchmarkTask
 from harness.agent import Agent
 from harness.config import AgentConfig
 from harness.context import CompactionStrategyType, ContextBudget, HarnessContextManager
@@ -36,7 +36,7 @@ from harness.skills import (
     SkillRoutingStrategy,
 )
 
-DEFAULT_SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
+DEFAULT_SKILLS_DIR = Path(__file__).resolve().parent.parent.parent / "skills"
 
 
 class HarnessProfile(BaseModel):

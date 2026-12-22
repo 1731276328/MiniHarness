@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from benchmarks.models import BenchmarkTask
+from experiments.benchmarks.models import BenchmarkTask
 from harness.tools.registry import ToolRegistry
 
 

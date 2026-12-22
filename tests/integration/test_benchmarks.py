@@ -7,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from benchmarks import (
+from experiments.benchmarks import (
     BenchmarkRunner,
     BenchmarkSuite,
     BenchmarkTask,
@@ -18,7 +18,7 @@ from benchmarks import (
     load_manifest,
     load_tasks,
 )
-from benchmarks.adapters import (
+from experiments.benchmarks.adapters import (
     AgentBenchDBAdapter,
     AgentBenchOSAdapter,
     BFCLAdapter,

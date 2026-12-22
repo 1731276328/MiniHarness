@@ -26,16 +26,16 @@ from typing import Callable
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-from benchmarks.adapters import (
+from experiments.benchmarks.adapters import (
     AgentBenchDBAdapter,
     AgentBenchOSAdapter,
     BaseBenchmarkAdapter,
     BFCLAdapter,
     StressAdapter,
 )
-from benchmarks.evaluator import evaluate_trial
-from benchmarks.metrics import compute_ten_metrics
-from benchmarks.models import (
+from experiments.benchmarks.evaluator import evaluate_trial
+from experiments.benchmarks.metrics import compute_ten_metrics
+from experiments.benchmarks.models import (
     BaselineReport,
     BenchmarkSuite,
     BenchmarkTask,
@@ -43,7 +43,7 @@ from benchmarks.models import (
     TaskSummary,
     TrialResult,
 )
-from benchmarks.versions import HarnessProfile, build_agent_for_profile, get_profile
+from experiments.benchmarks.versions import HarnessProfile, build_agent_for_profile, get_profile
 from harness.config import ModelConfig, SandboxConfig, SandboxMode
 from harness.exceptions import (
     BudgetExceededError,

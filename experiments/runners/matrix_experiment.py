@@ -27,14 +27,14 @@ from typing import Any, Callable
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-from benchmarks.metrics import (
+from experiments.benchmarks.metrics import (
     BudgetEstimate,
     estimate_budget_from_pilot,
     estimate_experiment_budget,
 )
-from benchmarks.models import BaselineReport, BenchmarkSuite, BenchmarkTask, DatasetSplit
-from benchmarks.runner import BenchmarkRunner, BudgetConfig, load_tasks
-from benchmarks.versions import HarnessProfile, get_profile
+from experiments.benchmarks.models import BaselineReport, BenchmarkSuite, BenchmarkTask, DatasetSplit
+from experiments.benchmarks.runner import BenchmarkRunner, BudgetConfig, load_tasks
+from experiments.benchmarks.versions import HarnessProfile, get_profile
 from harness.config import ModelConfig, SandboxConfig, SandboxMode
 from harness.models import BaseModelAdapter, OpenAICompatibleAdapter
 from harness.tracing import EventType, TraceEvent, load_trace

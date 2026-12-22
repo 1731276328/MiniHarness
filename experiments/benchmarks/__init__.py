@@ -1,23 +1,14 @@
-"""MiniHarness Benchmark suite, adapters, evaluators, V0–V4 runner, and Phase 6 experiment platform."""
+"""MiniHarness Benchmark suite, adapters, evaluators, and V0–V4 runner."""
 
-from benchmarks.evaluator import evaluate_trial
-from benchmarks.experiments import (
-    ComparisonRow,
-    ExperimentComparisonReport,
-    ExperimentMatrixConfig,
-    ExperimentRunner,
-    analyze_failed_trials,
-    render_budget_estimate_markdown,
-    render_comparison_markdown,
-)
-from benchmarks.metrics import (
+from experiments.benchmarks.evaluator import evaluate_trial
+from experiments.benchmarks.metrics import (
     BudgetEstimate,
     TenMetricsSummary,
     compute_ten_metrics,
     estimate_budget_from_pilot,
     estimate_experiment_budget,
 )
-from benchmarks.models import (
+from experiments.benchmarks.models import (
     BaselineReport,
     BenchmarkSuite,
     BenchmarkTask,
@@ -28,14 +19,14 @@ from benchmarks.models import (
     TaskSummary,
     TrialResult,
 )
-from benchmarks.runner import (
+from experiments.benchmarks.runner import (
     BenchmarkRunner,
     BudgetConfig,
     load_manifest,
     load_tasks,
     render_baseline_markdown,
 )
-from benchmarks.versions import (
+from experiments.benchmarks.versions import (
     BUILTIN_PROFILES,
     HarnessProfile,
     build_agent_for_profile,
@@ -50,19 +41,14 @@ __all__ = [
     "BenchmarkTask",
     "BudgetConfig",
     "BudgetEstimate",
-    "ComparisonRow",
     "DatasetSplit",
     "EvalCheckResult",
     "EvalOutcome",
-    "ExperimentComparisonReport",
-    "ExperimentMatrixConfig",
-    "ExperimentRunner",
     "HarnessProfile",
     "TaskCategory",
     "TaskSummary",
     "TenMetricsSummary",
     "TrialResult",
-    "analyze_failed_trials",
     "build_agent_for_profile",
     "compute_ten_metrics",
     "estimate_budget_from_pilot",
@@ -72,6 +58,4 @@ __all__ = [
     "load_manifest",
     "load_tasks",
     "render_baseline_markdown",
-    "render_budget_estimate_markdown",
-    "render_comparison_markdown",
 ]

@@ -7,8 +7,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from benchmarks.adapters.base import TaskEnvironment
-from benchmarks.models import BenchmarkTask, EvalCheckResult, EvalOutcome
+from experiments.benchmarks.adapters.base import TaskEnvironment
+from experiments.benchmarks.models import BenchmarkTask, EvalCheckResult, EvalOutcome
 from harness.tools.sandbox import IsolationBackend, create_sandbox
 
 

@@ -11,17 +11,17 @@ from harness.interfaces import SkillProvider
 from harness.memory import MemoryEntry, MemoryRetrievalStrategy, MemoryRetriever, MemoryType, SQLiteMemoryStore
 from harness.messages import FinishReason, Message, ModelResponse, Role, ToolCall
 from harness.models.base import BaseModelAdapter
+from experiments.runners.skill_scalability import run_skill_scalability_benchmark
 from harness.skills import (
     DiscoverSkillsTool,
     LoadSkillTool,
     SkillLoader,
     SkillRegistry,
     SkillRoutingStrategy,
-    run_skill_scalability_benchmark,
 )
 from harness.tools import create_builtin_registry
 
-SKILLS_ROOT = Path(__file__).resolve().parent.parent / "skills"
+SKILLS_ROOT = Path(__file__).resolve().parent.parent.parent / "skills"
 
 
 class _ScriptedModel(BaseModelAdapter):

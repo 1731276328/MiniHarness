@@ -8,8 +8,8 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
-from benchmarks.adapters.base import BaseBenchmarkAdapter, TaskEnvironment
-from benchmarks.models import BenchmarkTask
+from experiments.benchmarks.adapters.base import BaseBenchmarkAdapter, TaskEnvironment
+from experiments.benchmarks.models import BenchmarkTask
 from harness.config import SandboxConfig
 from harness.exceptions import ToolExecutionError
 from harness.tools.base import BaseTool
