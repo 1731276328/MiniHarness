@@ -1,0 +1,308 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import {
+  ArrowUp,
+  FolderOpen,
+  Lock,
+  Play,
+  SlidersHorizontal,
+  Square,
+  Unlock,
+} from 'lucide-vue-next'
+import { Motion } from 'motion-v'
+import { useAppStore } from '@/stores/app'
+import { useSessionStore } from '@/stores/session'
+import { APPLE_SPRING, shortenPath } from '@/lib/utils'
+import UiPopover from '@/components/ui/UiPopover.vue'
+import UiSwitch from '@/components/ui/UiSwitch.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+
+const app = useAppStore()
+const session = useSessionStore()
+const harnessPopoverOpen = ref(false)
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
+
+function handleKeydown(ev: KeyboardEvent): void {
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
+    ev.preventDefault()
+    if (!session.isRunning) {
+      session.sendTask()
+    }
+  }
+}
+
+function autoResize(): void {
+  const el = textareaRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+}
+
+function handleMaxTokensInput(ev: Event): void {
+  const raw = (ev.target as HTMLInputElement).value.trim()
+  if (!raw) {
+    app.harnessOptions.max_run_tokens = null
+    return
+  }
+  const n = Number(raw)
+  if (Number.isFinite(n) && n > 0) {
+    app.harnessOptions.max_run_tokens = Math.round(n)
+  }
+}
+</script>
+
+<template>
+  <div class="mx-auto w-full max-w-[780px] px-6 pb-4 pt-2 shrink-0 space-y-2">
+    <!-- Checkpoint Resume Banner -->
+    <Motion
+      v-if="session.isResumable"
+      :initial="{ opacity: 0, y: 6 }"
+      :animate="{ opacity: 1, y: 0 }"
+      :transition="APPLE_SPRING"
+      class="flex items-center justify-between gap-3 rounded-[10px] px-3.5 py-2 text-[12px] hairline-all"
+      style="background-color: var(--accent-orange-soft); color: var(--accent-orange)"
+    >
+      <span class="truncate font-medium">
+        Run paused ({{ session.activeRun?.status }}) — durable checkpoint available at step
+        <span class="tabular-nums">{{ session.activeRun?.steps ?? 0 }}</span>
+      </span>
+      <UiButton variant="primary" size="xs" @click="session.resumeActiveRun()">
+        <Play class="h-3 w-3" />
+        Resume from Checkpoint ⌘R
+      </UiButton>
+    </Motion>
+
+    <!-- Floating Glass Composer Card (14px radius) -->
+    <div
+      class="glass-surface rounded-[14px] p-3 transition-shadow focus-within:ring-2 focus-within:ring-[var(--accent-blue)]/30"
+      style="box-shadow: var(--shadow-composer)"
+    >
+      <textarea
+        ref="textareaRef"
+        v-model="session.draftPrompt"
+        rows="2"
+        :disabled="session.isRunning"
+        :placeholder="
+          session.activeRunId
+            ? 'Send a follow-up instruction… (⌘↩ to send)'
+            : 'Describe a task for MiniHarness… (⌘↩ to send)'
+        "
+        class="w-full resize-none bg-transparent text-[13px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] outline-none disabled:opacity-60"
+        @keydown="handleKeydown"
+        @input="autoResize"
+      />
+
+      <!-- Bottom Subtle Control Bar -->
+      <div class="mt-2 flex items-center justify-between gap-2 pt-2 hairline-t">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <!-- Workspace indicator -->
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer max-w-[190px]"
+            :title="app.currentWorkspace"
+            @click="app.chooseWorkspace()"
+          >
+            <FolderOpen class="h-3 w-3 shrink-0" />
+            <span class="truncate font-mono-code text-[11px]">
+              {{ shortenPath(app.currentWorkspace) }}
+            </span>
+          </button>
+
+          <!-- Pin Constraint Lock -->
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] transition-colors cursor-pointer"
+            :class="
+              session.draftPinMessage
+                ? 'bg-[var(--accent-orange-soft)] text-[var(--accent-orange)] font-medium'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+            "
+            title="Mark this message as a non-compressible constraint"
+            @click="session.draftPinMessage = !session.draftPinMessage"
+          >
+            <Lock v-if="session.draftPinMessage" class="h-3 w-3" />
+            <Unlock v-else class="h-3 w-3" />
+            <span>{{ session.draftPinMessage ? 'Pinned' : 'Pin' }}</span>
+          </button>
+
+          <!-- Harness Configuration Popover -->
+          <UiPopover
+            v-model:open="harnessPopoverOpen"
+            side="top"
+            align="start"
+            content-class="w-[320px] p-3.5"
+          >
+            <template #trigger>
+              <button
+                type="button"
+                class="flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <SlidersHorizontal class="h-3 w-3" />
+                <span>Harness</span>
+                <span class="text-[10.5px] text-[var(--text-tertiary)] font-mono-code">
+                  {{ app.harnessOptions.context_strategy }}
+                </span>
+              </button>
+            </template>
+
+            <div class="space-y-3 text-[12px]">
+              <div class="flex items-center justify-between">
+                <span class="font-semibold text-[12.5px]">Harness Runtime Controls</span>
+                <span class="text-[11px] text-[var(--text-tertiary)]">Per-run</span>
+              </div>
+
+              <!-- Context Compaction -->
+              <div class="space-y-1.5">
+                <label class="block text-[11px] font-medium text-[var(--text-secondary)]">
+                  Context Compaction Strategy
+                </label>
+                <select
+                  v-model="app.harnessOptions.context_strategy"
+                  class="w-full h-7 rounded-[7px] bg-[var(--bg-card)] px-2 text-[12px] hairline-all outline-none"
+                >
+                  <option value="none">none (no compaction)</option>
+                  <option value="sliding_window">sliding_window</option>
+                  <option value="summarization">summarization</option>
+                  <option value="structured">structured (recommended)</option>
+                  <option value="selective_retrieval">selective_retrieval</option>
+                </select>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label class="block text-[11px] text-[var(--text-secondary)]">
+                    Context Window
+                  </label>
+                  <input
+                    v-model.number="app.harnessOptions.context_window"
+                    type="number"
+                    min="1024"
+                    step="1024"
+                    class="w-full h-7 rounded-[7px] bg-[var(--bg-card)] px-2 tabular-nums font-mono-code text-[11.5px] hairline-all outline-none"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <label class="block text-[11px] text-[var(--text-secondary)]">
+                    Token Cap (Run)
+                  </label>
+                  <input
+                    :value="app.harnessOptions.max_run_tokens ?? ''"
+                    type="number"
+                    min="500"
+                    step="1000"
+                    placeholder="Unlimited"
+                    class="w-full h-7 rounded-[7px] bg-[var(--bg-card)] px-2 tabular-nums font-mono-code text-[11.5px] hairline-all outline-none"
+                    @input="handleMaxTokensInput"
+                  />
+                </div>
+              </div>
+
+              <!-- Long-Term Memory -->
+              <div class="hairline-t pt-2.5 space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11.5px] font-medium">Long-Term Memory (FTS5)</span>
+                  <UiSwitch v-model="app.harnessOptions.memory_enabled" />
+                </div>
+                <select
+                  v-if="app.harnessOptions.memory_enabled"
+                  v-model="app.harnessOptions.memory_strategy"
+                  class="w-full h-7 rounded-[7px] bg-[var(--bg-card)] px-2 text-[12px] hairline-all outline-none"
+                >
+                  <option value="retrieve_and_rerank">retrieve_and_rerank</option>
+                  <option value="threshold_filter">threshold_filter</option>
+                  <option value="top_k_keyword">top_k_keyword</option>
+                  <option value="inject_all">inject_all</option>
+                  <option value="none">none</option>
+                </select>
+              </div>
+
+              <!-- Progressive Skills -->
+              <div class="hairline-t pt-2.5 space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11.5px] font-medium">Progressive Skills</span>
+                  <UiSwitch v-model="app.harnessOptions.skills_enabled" />
+                </div>
+                <select
+                  v-if="app.harnessOptions.skills_enabled"
+                  v-model="app.harnessOptions.skill_strategy"
+                  class="w-full h-7 rounded-[7px] bg-[var(--bg-card)] px-2 text-[12px] hairline-all outline-none"
+                >
+                  <option value="hybrid">hybrid</option>
+                  <option value="hierarchical">hierarchical</option>
+                  <option value="keyword">keyword</option>
+                  <option value="vector">vector</option>
+                  <option value="inject_all">inject_all</option>
+                </select>
+              </div>
+
+              <!-- Sandbox & Reliability -->
+              <div class="hairline-t pt-2.5 space-y-2">
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="space-y-1">
+                    <label class="block text-[11px] text-[var(--text-secondary)]">Sandbox</label>
+                    <select
+                      v-model="app.harnessOptions.sandbox_mode"
+                      class="w-full h-7 rounded-[7px] bg-[var(--bg-card)] px-2 text-[12px] hairline-all outline-none"
+                    >
+                      <option value="auto">Auto</option>
+                      <option value="docker">Docker</option>
+                      <option value="macos_sandbox">macOS Seatbelt</option>
+                      <option value="subprocess">Local Subprocess</option>
+                    </select>
+                  </div>
+                  <div class="space-y-1">
+                    <label class="block text-[11px] text-[var(--text-secondary)]">Max Steps</label>
+                    <input
+                      v-model.number="app.harnessOptions.max_steps"
+                      type="number"
+                      min="1"
+                      max="200"
+                      class="w-full h-7 rounded-[7px] bg-[var(--bg-card)] px-2 tabular-nums font-mono-code text-[11.5px] hairline-all outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between">
+                  <span class="text-[11.5px] text-[var(--text-secondary)]">
+                    Preserve Pinned Constraints
+                  </span>
+                  <UiSwitch v-model="app.harnessOptions.preserve_constraints" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-[11.5px] text-[var(--text-secondary)]">
+                    Loop Detection & Retry Recovery
+                  </span>
+                  <UiSwitch v-model="app.harnessOptions.reliable_mode" />
+                </div>
+              </div>
+            </div>
+          </UiPopover>
+        </div>
+
+        <!-- Send / Stop Button -->
+        <button
+          v-if="session.isRunning"
+          type="button"
+          class="h-7 px-2.5 rounded-[8px] inline-flex items-center gap-1.5 text-[12px] font-medium text-white cursor-pointer transition-all hover:brightness-105"
+          style="background-color: var(--accent-red)"
+          title="Stop execution (Esc)"
+          @click="session.stopActiveRun()"
+        >
+          <Square class="h-3 w-3 fill-current" />
+          <span>Stop</span>
+        </button>
+
+        <button
+          v-else
+          type="button"
+          :disabled="!session.draftPrompt.trim() || session.isSubmitting || !app.backendConnected"
+          class="h-7 w-7 rounded-[8px] inline-flex items-center justify-center bg-[var(--accent-blue)] text-white hover:brightness-105 active:brightness-95 disabled:opacity-35 transition-all cursor-pointer"
+          title="Send task (⌘↩)"
+          @click="session.sendTask()"
+        >
+          <ArrowUp class="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  </div>
+</template>

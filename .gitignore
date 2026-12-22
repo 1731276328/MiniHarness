@@ -11,3 +11,7 @@ project.md
 /docs/architecture.md
 /examples/sample_workspace/summary.md
 experiments/results/
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/

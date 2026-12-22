@@ -1,0 +1,412 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import { api } from '@/lib/api'
+import type {
+  ContextSnapshot,
+  CreateRunPayload,
+  LoopDirectiveEvent,
+  PendingInteraction,
+  RunDetailResponse,
+  RunListItem,
+  TraceEvent,
+} from '@/lib/types'
+import { useAppStore } from './app'
+import { useInspectorStore } from './inspector'
+
+export const useSessionStore = defineStore('session', () => {
+  const runs = ref<RunListItem[]>([])
+  const activeRunId = ref<string | null>(null)
+  const activeDetail = ref<RunDetailResponse | null>(null)
+  const loopDirectives = ref<LoopDirectiveEvent[]>([])
+  const searchQuery = ref('')
+  const draftPrompt = ref('')
+  const draftPinMessage = ref(false)
+  const isSubmitting = ref(false)
+  const errorBanner = ref<string | null>(null)
+
+  let streamUnsubscribe: (() => void) | null = null
+
+  const activeRun = computed<RunListItem | null>(() => activeDetail.value?.run ?? null)
+
+  const isRunning = computed(() => {
+    const status = activeDetail.value?.run.status
+    return status === 'running'
+  })
+
+  const isResumable = computed(() => {
+    return Boolean(activeDetail.value?.run.resumable && !isRunning.value)
+  })
+
+  const pendingApproval = computed<PendingInteraction | null>(() => {
+    return (
+      activeDetail.value?.pending_interactions.find((p) => p.kind === 'approval') ?? null
+    )
+  })
+
+  const pendingReconcile = computed<PendingInteraction | null>(() => {
+    return (
+      activeDetail.value?.pending_interactions.find((p) => p.kind === 'reconcile') ?? null
+    )
+  })
+
+  const filteredRuns = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase()
+    if (!q) return runs.value
+    return runs.value.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        r.task.toLowerCase().includes(q) ||
+        r.run_id.toLowerCase().includes(q),
+    )
+  })
+
+  const groupedRuns = computed(() => {
+    const now = new Date()
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const startOfYesterday = startOfToday - 86400 * 1000
+    const groups: Array<{ label: string; items: RunListItem[] }> = [
+      { label: 'Today', items: [] },
+      { label: 'Yesterday', items: [] },
+      { label: 'Earlier', items: [] },
+    ]
+    for (const item of filteredRuns.value) {
+      const ts = new Date(item.updated_at).getTime()
+      if (Number.isNaN(ts) || ts >= startOfToday) {
+        groups[0].items.push(item)
+      } else if (ts >= startOfYesterday) {
+        groups[1].items.push(item)
+      } else {
+        groups[2].items.push(item)
+      }
+    }
+    return groups.filter((g) => g.items.length > 0)
+  })
+
+  function closeStream(): void {
+    if (streamUnsubscribe) {
+      streamUnsubscribe()
+      streamUnsubscribe = null
+    }
+  }
+
+  async function fetchRuns(): Promise<void> {
+    runs.value = await api.listRuns()
+  }
+
+  function upsertRunListItem(item: RunListItem): void {
+    const idx = runs.value.findIndex((r) => r.run_id === item.run_id)
+    if (idx === -1) {
+      runs.value.unshift(item)
+    } else {
+      runs.value[idx] = { ...item }
+    }
+  }
+
+  function startNewTask(): void {
+    closeStream()
+    activeRunId.value = null
+    activeDetail.value = null
+    loopDirectives.value = []
+    errorBanner.value = null
+    const app = useAppStore()
+    app.setView('workspace')
+    const inspector = useInspectorStore()
+    inspector.selectedTraceEvent = null
+    inspector.refreshWorkspaceFiles(app.currentWorkspace)
+  }
+
+  async function selectRun(runId: string): Promise<void> {
+    closeStream()
+    activeRunId.value = runId
+    loopDirectives.value = []
+    errorBanner.value = null
+    const app = useAppStore()
+    app.setView('workspace')
+
+    const detail = await api.getRun(runId)
+    activeDetail.value = detail
+    if (detail.run.workspace) {
+      app.currentWorkspace = detail.run.workspace
+    }
+    if (detail.run.model) {
+      app.currentModel = detail.run.model
+    }
+    app.harnessOptions = { ...detail.harness }
+    upsertRunListItem(detail.run)
+
+    const inspector = useInspectorStore()
+    inspector.selectedTraceEvent = null
+    inspector.refreshWorkspaceFiles(detail.run.workspace, runId)
+
+    if (detail.run.status === 'running' || detail.pending_interactions.length > 0) {
+      attachStream(runId)
+    }
+  }
+
+  function attachStream(runId: string): void {
+    closeStream()
+    const inspector = useInspectorStore()
+
+    streamUnsubscribe = api.streamRun(runId, {
+      onEvent: (eventName, raw) => {
+        if (activeRunId.value !== runId) return
+        const data = raw as Record<string, unknown>
+
+        if (eventName === 'snapshot') {
+          const snap = data as unknown as RunDetailResponse
+          activeDetail.value = snap
+          upsertRunListItem(snap.run)
+          return
+        }
+
+        if (!activeDetail.value) return
+
+        if (eventName === 'trace') {
+          const ev = data as unknown as TraceEvent
+          const existing = activeDetail.value.events
+          const isDup =
+            existing.length > 0 &&
+            existing[existing.length - 1].timestamp === ev.timestamp &&
+            existing[existing.length - 1].event === ev.event &&
+            existing[existing.length - 1].step === ev.step &&
+            existing[existing.length - 1].call_id === ev.call_id
+          if (!isDup) {
+            activeDetail.value.events = [...existing, ev]
+          }
+          if (ev.event === 'step.start') {
+            activeDetail.value.run.steps = Math.max(activeDetail.value.run.steps, ev.step)
+          } else if (ev.event === 'tool.call') {
+            activeDetail.value.run.tool_calls_count += 1
+          } else if (ev.event === 'run.end') {
+            if (ev.status) activeDetail.value.run.status = ev.status
+            if (ev.total_tokens !== undefined) activeDetail.value.run.total_tokens = ev.total_tokens
+            if (ev.total_steps !== undefined) activeDetail.value.run.steps = ev.total_steps
+            if (ev.tool_calls_count !== undefined)
+              activeDetail.value.run.tool_calls_count = ev.tool_calls_count
+            if (ev.output !== undefined) activeDetail.value.output = ev.output
+          }
+          upsertRunListItem(activeDetail.value.run)
+          return
+        }
+
+        if (eventName === 'context.snapshot') {
+          activeDetail.value.context = data as unknown as ContextSnapshot
+          return
+        }
+
+        if (eventName === 'memory.injected') {
+          activeDetail.value.context = {
+            ...activeDetail.value.context,
+            injected_memories: (data.items as Array<Record<string, unknown>>) || [],
+          }
+          return
+        }
+
+        if (eventName === 'skills.injected') {
+          activeDetail.value.context = {
+            ...activeDetail.value.context,
+            injected_skills: (data.items as Array<Record<string, unknown>>) || [],
+          }
+          return
+        }
+
+        if (eventName === 'workspace.touched') {
+          const touched = (data.touched_files as string[]) || []
+          activeDetail.value.touched_files = touched
+          inspector.refreshWorkspaceFiles(activeDetail.value.run.workspace, runId)
+          return
+        }
+
+        if (eventName === 'loop.directive') {
+          loopDirectives.value = [...loopDirectives.value, data as unknown as LoopDirectiveEvent]
+          return
+        }
+
+        if (eventName === 'approval.request' || eventName === 'reconcile.request') {
+          const item = data as unknown as PendingInteraction
+          const list = activeDetail.value.pending_interactions.filter(
+            (p) => p.request_id !== item.request_id,
+          )
+          activeDetail.value.pending_interactions = [...list, item]
+          activeDetail.value.run.has_pending_interaction = true
+          upsertRunListItem(activeDetail.value.run)
+          return
+        }
+
+        if (eventName === 'approval.resolved' || eventName === 'reconcile.resolved') {
+          const reqId = String(data.request_id || '')
+          activeDetail.value.pending_interactions =
+            activeDetail.value.pending_interactions.filter((p) => p.request_id !== reqId)
+          activeDetail.value.run.has_pending_interaction =
+            activeDetail.value.pending_interactions.length > 0
+          upsertRunListItem(activeDetail.value.run)
+          return
+        }
+
+        if (eventName === 'run.status' || eventName === 'stream.end') {
+          if (typeof data.status === 'string') {
+            activeDetail.value.run.status = data.status
+          }
+          if (typeof data.resumable === 'boolean') {
+            activeDetail.value.run.resumable = data.resumable
+          }
+          if (typeof data.error === 'string' && data.error) {
+            activeDetail.value.error = data.error
+          }
+          upsertRunListItem(activeDetail.value.run)
+          if (eventName === 'stream.end') {
+            fetchRuns().catch(() => {})
+            api
+              .getRun(runId)
+              .then((fresh) => {
+                if (activeRunId.value === runId) {
+                  activeDetail.value = fresh
+                  upsertRunListItem(fresh.run)
+                  inspector.refreshWorkspaceFiles(fresh.run.workspace, runId)
+                }
+              })
+              .catch(() => {})
+          }
+        }
+      },
+      onError: (err) => {
+        errorBanner.value = err.message
+      },
+    })
+  }
+
+  async function sendTask(taskText?: string): Promise<void> {
+    const content = (taskText ?? draftPrompt.value).trim()
+    if (!content || isSubmitting.value || isRunning.value) return
+
+    const app = useAppStore()
+    isSubmitting.value = true
+    errorBanner.value = null
+
+    try {
+      const payload: CreateRunPayload = {
+        task: content,
+        workspace: app.currentWorkspace || undefined,
+        model: app.currentModel || undefined,
+        harness: { ...app.harnessOptions },
+        pin_message: draftPinMessage.value,
+        pinned_constraints: draftPinMessage.value ? [content] : [],
+        continue_run_id: activeRunId.value ?? undefined,
+      }
+      const detail = await api.createRun(payload)
+      draftPrompt.value = ''
+      draftPinMessage.value = false
+      activeRunId.value = detail.run.run_id
+      activeDetail.value = detail
+      loopDirectives.value = []
+      upsertRunListItem(detail.run)
+      attachStream(detail.run.run_id)
+    } catch (err) {
+      errorBanner.value = (err as Error).message
+    } finally {
+      isSubmitting.value = false
+    }
+  }
+
+  async function resumeRunById(runId: string): Promise<void> {
+    const app = useAppStore()
+    app.setView('workspace')
+    errorBanner.value = null
+    try {
+      const detail = await api.resumeRun(runId)
+      activeRunId.value = detail.run.run_id
+      activeDetail.value = detail
+      upsertRunListItem(detail.run)
+      attachStream(detail.run.run_id)
+    } catch (err) {
+      errorBanner.value = (err as Error).message
+    }
+  }
+
+  async function resumeActiveRun(): Promise<void> {
+    if (!activeRunId.value) return
+    await resumeRunById(activeRunId.value)
+  }
+
+  async function stopActiveRun(): Promise<void> {
+    if (!activeRunId.value) return
+    await api.stopRun(activeRunId.value)
+  }
+
+  async function renameRun(runId: string, title: string): Promise<void> {
+    const updated = await api.renameRun(runId, title)
+    upsertRunListItem(updated)
+    if (activeDetail.value && activeDetail.value.run.run_id === runId) {
+      activeDetail.value.run = updated
+    }
+  }
+
+  async function deleteRun(runId: string): Promise<void> {
+    await api.deleteRun(runId)
+    runs.value = runs.value.filter((r) => r.run_id !== runId)
+    if (activeRunId.value === runId) {
+      startNewTask()
+    }
+  }
+
+  async function submitDecision(
+    requestId: string,
+    kind: 'approval' | 'reconcile',
+    decision: string,
+  ): Promise<void> {
+    if (!activeRunId.value) return
+    await api.submitDecision(activeRunId.value, {
+      request_id: requestId,
+      kind,
+      decision,
+    })
+    if (activeDetail.value) {
+      activeDetail.value.pending_interactions =
+        activeDetail.value.pending_interactions.filter((p) => p.request_id !== requestId)
+      activeDetail.value.run.has_pending_interaction =
+        activeDetail.value.pending_interactions.length > 0
+    }
+  }
+
+  async function toggleConstraintPin(text: string, pin: boolean): Promise<void> {
+    if (!activeRunId.value) return
+    const updatedCtx = await api.updateConstraint(
+      activeRunId.value,
+      text,
+      pin ? 'pin' : 'unpin',
+    )
+    if (activeDetail.value) {
+      activeDetail.value.context = updatedCtx
+    }
+  }
+
+  return {
+    runs,
+    activeRunId,
+    activeDetail,
+    activeRun,
+    loopDirectives,
+    searchQuery,
+    draftPrompt,
+    draftPinMessage,
+    isSubmitting,
+    errorBanner,
+    isRunning,
+    isResumable,
+    pendingApproval,
+    pendingReconcile,
+    groupedRuns,
+    fetchRuns,
+    selectRun,
+    startNewTask,
+    sendTask,
+    resumeRunById,
+    resumeActiveRun,
+    stopActiveRun,
+    renameRun,
+    deleteRun,
+    submitDecision,
+    toggleConstraintPin,
+    closeStream,
+  }
+})

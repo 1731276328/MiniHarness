@@ -1,0 +1,1111 @@
+"""Session, settings, and Harness runtime lifecycle manager for MiniHarness Desktop."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+from uuid import uuid4
+
+from dotenv import load_dotenv
+
+from harness.agent import Agent
+from harness.config import AgentConfig, ModelConfig, SandboxConfig, SandboxMode
+from harness.context.budget import ContextBudget, TokenEstimator, measure_budget
+from harness.context.compaction import (
+    CompactionStrategyType,
+    StructuredTaskState,
+    extract_constraints,
+    mark_non_compressible,
+)
+from harness.context.manager import HarnessContextManager
+from harness.exceptions import (
+    BudgetExceededError,
+    LoopAbortError,
+    MaxStepsExceeded,
+    ModelError,
+    RecoveryConflictError,
+)
+from harness.memory.retrieval import (
+    MemoryRetrievalStrategy,
+    MemoryRetriever,
+    SaveMemoryTool,
+    SearchMemoryTool,
+)
+from harness.memory.store import SQLiteMemoryStore
+from harness.messages import Message, ModelResponse, Role, ToolCall
+from harness.models.adapter import OpenAICompatibleAdapter
+from harness.models.base import BaseModelAdapter
+from harness.runtime.checkpoint import SQLiteCheckpointStore
+from harness.runtime.policy import RunBudgetGuard, ToolPermissionPolicy
+from harness.runtime.recovery import DefaultErrorRecoveryPolicy
+from harness.skills.registry import DiscoverSkillsTool, LoadSkillTool, SkillRegistry
+from harness.state import AgentState, RunStatus
+from harness.tools.base import ToolResult
+from harness.tools.registry import create_builtin_registry
+from harness.tools.sandbox import create_sandbox
+from harness.tracing.events import EventType, TraceEvent
+from harness.tracing.recorder import JSONLTraceRecorder, load_trace, summarize_trace
+from harness.tracing.redactor import TraceRedactor
+from server.bus import (
+    CompositeTraceSink,
+    InteractiveGate,
+    ObservableLoopDetector,
+    ObservableMemoryStore,
+    ObservableSkillProvider,
+    SSEEventBus,
+    SSEQueueTraceSink,
+)
+from server.schemas import (
+    ContextSnapshot,
+    CreateRunRequest,
+    DesktopSettings,
+    HarnessOptions,
+    RunDetailResponse,
+    RunListItem,
+    SettingsResponse,
+    SettingsUpdateRequest,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _mask_secret(value: str) -> str:
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "*" * len(value)
+    return f"{value[:4]}{'*' * max(4, len(value) - 8)}{value[-4:]}"
+
+
+def _derive_title(task: str) -> str:
+    first_line = task.strip().splitlines()[0] if task.strip() else "Untitled Task"
+    return first_line[:64] + ("…" if len(first_line) > 64 else "")
+
+
+ModelFactory = Callable[[ModelConfig], BaseModelAdapter]
+
+
+@dataclass
+class RunMetaRecord:
+    """Persisted metadata for a desktop run/session."""
+
+    run_id: str
+    title: str
+    task: str
+    status: str
+    workspace: str
+    model: str
+    harness: HarnessOptions
+    created_at: str
+    updated_at: str
+    steps: int = 0
+    tool_calls_count: int = 0
+    total_tokens: int = 0
+    sandbox_backend: str = "subprocess"
+    touched_files: list[str] = field(default_factory=list)
+    pinned_constraints: list[str] = field(default_factory=list)
+    context_snapshot: ContextSnapshot = field(default_factory=ContextSnapshot)
+    output: str | None = None
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "title": self.title,
+            "task": self.task,
+            "status": self.status,
+            "workspace": self.workspace,
+            "model": self.model,
+            "harness": self.harness.model_dump(mode="json"),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "steps": self.steps,
+            "tool_calls_count": self.tool_calls_count,
+            "total_tokens": self.total_tokens,
+            "sandbox_backend": self.sandbox_backend,
+            "touched_files": list(self.touched_files),
+            "pinned_constraints": list(self.pinned_constraints),
+            "context_snapshot": self.context_snapshot.model_dump(mode="json"),
+            "output": self.output,
+            "error": self.error,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> RunMetaRecord:
+        return cls(
+            run_id=data["run_id"],
+            title=data.get("title") or _derive_title(data.get("task", "")),
+            task=data.get("task", ""),
+            status=data.get("status", RunStatus.COMPLETED.value),
+            workspace=data.get("workspace", ""),
+            model=data.get("model", ""),
+            harness=HarnessOptions.model_validate(data.get("harness") or {}),
+            created_at=data.get("created_at") or _utc_now_iso(),
+            updated_at=data.get("updated_at") or _utc_now_iso(),
+            steps=int(data.get("steps", 0)),
+            tool_calls_count=int(data.get("tool_calls_count", 0)),
+            total_tokens=int(data.get("total_tokens", 0)),
+            sandbox_backend=data.get("sandbox_backend", "subprocess"),
+            touched_files=list(data.get("touched_files") or []),
+            pinned_constraints=list(data.get("pinned_constraints") or []),
+            context_snapshot=ContextSnapshot.model_validate(data.get("context_snapshot") or {}),
+            output=data.get("output"),
+            error=data.get("error"),
+        )
+
+
+@dataclass
+class ActiveRunRuntime:
+    """In-memory handle for a currently executing or reusable session."""
+
+    run_id: str
+    agent: Agent
+    context_manager: HarnessContextManager | None
+    task: asyncio.Task[Any] | None = None
+    adapter: BaseModelAdapter | None = None
+    checkpoint_store: SQLiteCheckpointStore | None = None
+
+
+class SessionManager:
+    """Central coordinator for MiniHarness Desktop runs, stores, and settings."""
+
+    def __init__(
+        self,
+        *,
+        data_dir: Path | None = None,
+        skills_dir: Path | None = None,
+        default_workspace: Path | None = None,
+        model_factory: ModelFactory | None = None,
+    ) -> None:
+        load_dotenv(REPO_ROOT / ".env", override=False)
+
+        env_data_dir = os.getenv("MINIHARNESS_DESKTOP_DATA_DIR")
+        self.data_dir = (
+            Path(data_dir)
+            if data_dir is not None
+            else (Path(env_data_dir) if env_data_dir else Path.home() / ".miniharness")
+        ).resolve()
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+
+        self.traces_dir = self.data_dir / "traces"
+        self.traces_dir.mkdir(parents=True, exist_ok=True)
+        self.memory_db_path = self.data_dir / "memory.db"
+        self.checkpoint_db_path = self.data_dir / "checkpoints.db"
+        self.settings_path = self.data_dir / "desktop_settings.json"
+        self.runs_meta_path = self.data_dir / "runs_meta.json"
+
+        self.skills_dir = (
+            Path(skills_dir) if skills_dir is not None else (REPO_ROOT / "skills")
+        ).resolve()
+
+        fallback_ws = default_workspace or (
+            REPO_ROOT / "examples" / "sample_workspace"
+            if (REPO_ROOT / "examples" / "sample_workspace").is_dir()
+            else REPO_ROOT
+        )
+        self._default_workspace_fallback = Path(fallback_ws).resolve()
+
+        self._model_factory = model_factory
+        self.bus = SSEEventBus()
+        self.gate = InteractiveGate(self.bus)
+
+        self.settings = self._load_settings()
+        self.memory_store = SQLiteMemoryStore(self.memory_db_path)
+        self.checkpoint_store = SQLiteCheckpointStore(self.checkpoint_db_path)
+        self.skill_registry = SkillRegistry(
+            skills_root=self.skills_dir,
+            strategy=self.settings.harness.skill_strategy,
+        )
+
+        self._runs: dict[str, RunMetaRecord] = self._load_runs_meta()
+        self._active: dict[str, ActiveRunRuntime] = {}
+        self._estimator = TokenEstimator()
+
+    def close(self) -> None:
+        for run_id in list(self._active.keys()):
+            self.gate.cancel_run(run_id)
+            rt = self._active.get(run_id)
+            if rt and rt.task and not rt.task.done():
+                rt.task.cancel()
+        self.memory_store.close()
+        self.checkpoint_store.close()
+
+    # ------------------------------------------------------------------
+    # Settings persistence
+    # ------------------------------------------------------------------
+
+    def _load_settings(self) -> DesktopSettings:
+        env_model = ModelConfig.from_env()
+        env_sandbox = SandboxConfig.from_env()
+        if self.settings_path.is_file():
+            try:
+                raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+                settings = DesktopSettings.model_validate(raw)
+                if not settings.default_workspace or not Path(settings.default_workspace).is_dir():
+                    settings.default_workspace = str(self._default_workspace_fallback)
+                if not settings.api_key and env_model.api_key:
+                    settings.api_key = env_model.api_key
+                return settings
+            except Exception:
+                pass
+
+        available = [
+            "gpt-4o-mini",
+            "gpt-4o",
+            "claude-3-7-sonnet-latest",
+            "deepseek-chat",
+            "qwen-plus",
+        ]
+        if env_model.model and env_model.model not in available:
+            available.insert(0, env_model.model)
+
+        settings = DesktopSettings(
+            base_url=env_model.base_url,
+            model=env_model.model,
+            available_models=available,
+            api_key=env_model.api_key,
+            temperature=env_model.temperature,
+            max_tokens=env_model.max_tokens,
+            timeout_seconds=env_model.timeout_seconds,
+            default_workspace=str(self._default_workspace_fallback),
+            sandbox_mode=env_sandbox.mode,
+            docker_image=env_sandbox.docker_image,
+            harness=HarnessOptions(sandbox_mode=env_sandbox.mode),
+        )
+        self._save_settings(settings)
+        return settings
+
+    def _save_settings(self, settings: DesktopSettings) -> None:
+        self.settings_path.write_text(
+            settings.model_dump_json(indent=2),
+            encoding="utf-8",
+        )
+
+    def get_settings_response(self) -> SettingsResponse:
+        s = self.settings
+        sb_backend = create_sandbox(
+            SandboxConfig(mode=s.sandbox_mode, docker_image=s.docker_image)
+        ).name
+        available_tools = [
+            "list_files",
+            "read_file",
+            "write_file",
+            "search_files",
+            "run_python",
+            "run_shell",
+            "calculate",
+            "retrieve_history",
+            "save_memory",
+            "search_memory",
+            "discover_skills",
+            "load_skill",
+        ]
+        return SettingsResponse(
+            base_url=s.base_url,
+            model=s.model,
+            available_models=list(s.available_models),
+            has_api_key=bool(s.api_key),
+            api_key_masked=_mask_secret(s.api_key),
+            temperature=s.temperature,
+            max_tokens=s.max_tokens,
+            timeout_seconds=s.timeout_seconds,
+            default_workspace=s.default_workspace,
+            sandbox_mode=s.sandbox_mode,
+            detected_sandbox_backend=sb_backend,
+            docker_image=s.docker_image,
+            harness=s.harness.model_copy(deep=True),
+            denied_tools=list(s.denied_tools),
+            approval_required_tools=list(s.approval_required_tools),
+            disabled_skills=list(s.disabled_skills),
+            available_tools=available_tools,
+        )
+
+    def update_settings(self, req: SettingsUpdateRequest) -> SettingsResponse:
+        s = self.settings
+        if req.base_url is not None:
+            s.base_url = req.base_url.strip()
+        if req.model is not None:
+            s.model = req.model.strip()
+            if s.model and s.model not in s.available_models:
+                s.available_models.insert(0, s.model)
+        if req.available_models is not None:
+            cleaned = [m.strip() for m in req.available_models if m.strip()]
+            if cleaned:
+                s.available_models = cleaned
+        if req.clear_api_key:
+            s.api_key = ""
+        elif req.api_key is not None and req.api_key.strip():
+            s.api_key = req.api_key.strip()
+        if req.temperature is not None:
+            s.temperature = req.temperature
+        if req.clear_max_tokens:
+            s.max_tokens = None
+        elif req.max_tokens is not None:
+            s.max_tokens = req.max_tokens
+        if req.timeout_seconds is not None:
+            s.timeout_seconds = req.timeout_seconds
+        if req.default_workspace is not None:
+            ws = Path(req.default_workspace).expanduser().resolve()
+            if not ws.is_dir():
+                raise ValueError(f"Workspace directory does not exist: {ws}")
+            s.default_workspace = str(ws)
+        if req.sandbox_mode is not None:
+            s.sandbox_mode = req.sandbox_mode
+            s.harness.sandbox_mode = req.sandbox_mode
+        if req.docker_image is not None:
+            s.docker_image = req.docker_image.strip()
+        if req.harness is not None:
+            s.harness = req.harness
+            s.sandbox_mode = req.harness.sandbox_mode
+        if req.denied_tools is not None:
+            s.denied_tools = sorted(set(req.denied_tools))
+        if req.approval_required_tools is not None:
+            s.approval_required_tools = sorted(set(req.approval_required_tools))
+        if req.disabled_skills is not None:
+            s.disabled_skills = sorted(set(req.disabled_skills))
+
+        self._save_settings(s)
+        return self.get_settings_response()
+
+    def set_skill_enabled(self, skill_name: str, enabled: bool) -> bool:
+        disabled = set(self.settings.disabled_skills)
+        if enabled:
+            disabled.discard(skill_name)
+        else:
+            disabled.add(skill_name)
+        self.settings.disabled_skills = sorted(disabled)
+        self._save_settings(self.settings)
+        return enabled
+
+    def refresh_skills(self) -> SkillRegistry:
+        self.skill_registry = SkillRegistry(
+            skills_root=self.skills_dir,
+            strategy=self.settings.harness.skill_strategy,
+        )
+        return self.skill_registry
+
+    # ------------------------------------------------------------------
+    # Run metadata persistence
+    # ------------------------------------------------------------------
+
+    def _load_runs_meta(self) -> dict[str, RunMetaRecord]:
+        records: dict[str, RunMetaRecord] = {}
+        if self.runs_meta_path.is_file():
+            try:
+                raw = json.loads(self.runs_meta_path.read_text(encoding="utf-8"))
+                for item in raw.values():
+                    rec = RunMetaRecord.from_dict(item)
+                    if rec.status == RunStatus.RUNNING.value:
+                        rec.status = "interrupted"
+                    records[rec.run_id] = rec
+            except Exception:
+                pass
+        return records
+
+    def _save_runs_meta(self) -> None:
+        payload = {rid: rec.to_dict() for rid, rec in self._runs.items()}
+        self.runs_meta_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    def _trace_path(self, run_id: str) -> Path:
+        safe_id = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in run_id)
+        return self.traces_dir / f"{safe_id}.jsonl"
+
+    def _is_resumable(self, run_id: str, status: str) -> bool:
+        if run_id in self._active:
+            rt = self._active[run_id]
+            if rt.task and not rt.task.done():
+                return False
+        if status == RunStatus.COMPLETED.value:
+            return False
+        return self.checkpoint_store.load_state(run_id) is not None
+
+    def _to_run_list_item(self, rec: RunMetaRecord) -> RunListItem:
+        return RunListItem(
+            run_id=rec.run_id,
+            title=rec.title,
+            task=rec.task,
+            status=rec.status,
+            workspace=rec.workspace,
+            model=rec.model,
+            steps=rec.steps,
+            tool_calls_count=rec.tool_calls_count,
+            total_tokens=rec.total_tokens,
+            created_at=rec.created_at,
+            updated_at=rec.updated_at,
+            resumable=self._is_resumable(rec.run_id, rec.status),
+            has_pending_interaction=self.gate.has_pending(rec.run_id),
+        )
+
+    def list_runs(self) -> list[RunListItem]:
+        # Also surface runs that only exist in checkpoint_store (e.g. from CLI/tests)
+        for cp in self.checkpoint_store.list_runs():
+            rid = cp["run_id"]
+            if rid not in self._runs:
+                self._runs[rid] = RunMetaRecord(
+                    run_id=rid,
+                    title=_derive_title(cp.get("task", "")),
+                    task=cp.get("task", ""),
+                    status=cp.get("status", RunStatus.RUNNING.value),
+                    workspace=self.settings.default_workspace,
+                    model=self.settings.model,
+                    harness=self.settings.harness.model_copy(deep=True),
+                    created_at=cp.get("updated_at") or _utc_now_iso(),
+                    updated_at=cp.get("updated_at") or _utc_now_iso(),
+                    steps=int(cp.get("step", 0)),
+                    total_tokens=int(cp.get("total_tokens", 0)),
+                )
+        items = [self._to_run_list_item(rec) for rec in self._runs.values()]
+        items.sort(key=lambda r: r.updated_at, reverse=True)
+        return items
+
+    def get_run_detail(self, run_id: str) -> RunDetailResponse:
+        rec = self._runs.get(run_id)
+        if rec is None:
+            cp = self.checkpoint_store.load_state(run_id)
+            if cp is None:
+                raise KeyError(f"Run '{run_id}' not found.")
+            rec = RunMetaRecord(
+                run_id=cp.run_id,
+                title=_derive_title(cp.task),
+                task=cp.task,
+                status=cp.status,
+                workspace=self.settings.default_workspace,
+                model=self.settings.model,
+                harness=self.settings.harness.model_copy(deep=True),
+                created_at=cp.updated_at,
+                updated_at=cp.updated_at,
+                steps=cp.step,
+                tool_calls_count=cp.tool_calls_count,
+                total_tokens=cp.total_tokens,
+                output=cp.output,
+            )
+            self._runs[run_id] = rec
+
+        trace_path = self._trace_path(run_id)
+        events: list[TraceEvent] = []
+        if trace_path.is_file():
+            try:
+                events = load_trace(trace_path)
+            except ValueError:
+                events = []
+        summary = summarize_trace(events) if events else None
+
+        return RunDetailResponse(
+            run=self._to_run_list_item(rec),
+            harness=rec.harness,
+            events=events,
+            summary=summary,
+            context=rec.context_snapshot,
+            pending_interactions=self.gate.pending_for_run(run_id),
+            touched_files=list(rec.touched_files),
+            sandbox_backend=rec.sandbox_backend,
+            output=rec.output,
+            error=rec.error,
+        )
+
+    def rename_run(self, run_id: str, title: str) -> RunListItem:
+        rec = self._runs.get(run_id)
+        if rec is None:
+            raise KeyError(f"Run '{run_id}' not found.")
+        rec.title = title.strip()
+        rec.updated_at = _utc_now_iso()
+        self._save_runs_meta()
+        return self._to_run_list_item(rec)
+
+    def delete_run(self, run_id: str) -> bool:
+        self.stop_run(run_id)
+        removed = self._runs.pop(run_id, None) is not None
+        self._active.pop(run_id, None)
+        self.bus.clear_history(run_id)
+        trace_path = self._trace_path(run_id)
+        if trace_path.is_file():
+            trace_path.unlink(missing_ok=True)
+        # Also remove from checkpoint store if present
+        with self.checkpoint_store._conn:
+            self.checkpoint_store._conn.execute("DELETE FROM checkpoints WHERE run_id = ?", (run_id,))
+            self.checkpoint_store._conn.execute("DELETE FROM action_journal WHERE run_id = ?", (run_id,))
+        self._save_runs_meta()
+        return removed
+
+    def update_pinned_constraint(self, run_id: str, constraint: str, action: str) -> ContextSnapshot:
+        rec = self._runs.get(run_id)
+        if rec is None:
+            raise KeyError(f"Run '{run_id}' not found.")
+        cleaned = " ".join(constraint.strip().split())
+        if action == "pin":
+            if cleaned and cleaned not in rec.pinned_constraints:
+                rec.pinned_constraints.append(cleaned)
+        else:
+            rec.pinned_constraints = [c for c in rec.pinned_constraints if c != cleaned]
+
+        # Apply directly to active agent messages if present
+        rt = self._active.get(run_id)
+        if rt is not None:
+            for msg in rt.agent.messages:
+                if msg.role == Role.USER and msg.content and cleaned in msg.content:
+                    if action == "pin":
+                        mark_non_compressible(msg, constraints=[cleaned])
+                    else:
+                        existing = list(msg.metadata.get("constraints") or [])
+                        msg.metadata["constraints"] = [c for c in existing if c != cleaned]
+                        if not msg.metadata["constraints"]:
+                            msg.metadata.pop("non_compressible", None)
+
+        rec.context_snapshot.pinned_constraints = list(rec.pinned_constraints)
+        rec.updated_at = _utc_now_iso()
+        self._save_runs_meta()
+        self.bus.publish(run_id, "context.snapshot", rec.context_snapshot.model_dump(mode="json"))
+        return rec.context_snapshot
+
+    # ------------------------------------------------------------------
+    # Building Harness runtime components (zero-intrusion)
+    # ------------------------------------------------------------------
+
+    def _build_model_adapter(self, model_name: str) -> BaseModelAdapter:
+        cfg = ModelConfig(
+            api_key=self.settings.api_key,
+            base_url=self.settings.base_url,
+            model=model_name,
+            temperature=self.settings.temperature,
+            max_tokens=self.settings.max_tokens,
+            timeout_seconds=self.settings.timeout_seconds,
+        )
+        if self._model_factory is not None:
+            return self._model_factory(cfg)
+        return OpenAICompatibleAdapter(cfg)
+
+    def _build_agent_bundle(
+        self,
+        *,
+        run_id: str,
+        rec: RunMetaRecord,
+        pin_new_user_message: bool = False,
+        extra_constraints: list[str] | None = None,
+    ) -> tuple[Agent, HarnessContextManager | None, BaseModelAdapter, SQLiteCheckpointStore]:
+        opts = rec.harness
+        workspace = Path(rec.workspace).resolve()
+        if not workspace.is_dir():
+            raise ValueError(f"Workspace directory not found: {workspace}")
+
+        sandbox_cfg = SandboxConfig(
+            mode=opts.sandbox_mode,
+            docker_image=self.settings.docker_image,
+        )
+        sandbox_backend = create_sandbox(sandbox_cfg)
+        rec.sandbox_backend = sandbox_backend.name
+
+        agent_cfg = AgentConfig(max_steps=opts.max_steps, workspace=workspace)
+        registry = create_builtin_registry(
+            workspace=workspace,
+            sandbox_config=sandbox_cfg,
+            sandbox=sandbox_backend,
+            tool_timeout_seconds=agent_cfg.tool_timeout_seconds,
+        )
+
+        # Phase 3: Context Manager (always instantiate budget for measurement; compactor honors strategy)
+        budget = ContextBudget.for_window(opts.context_window)
+        context_manager: HarnessContextManager | None = None
+        if opts.context_strategy != CompactionStrategyType.NONE:
+            context_manager = HarnessContextManager(
+                budget=budget,
+                strategy=opts.context_strategy,
+                preserve_constraints=opts.preserve_constraints,
+            )
+            registry.register(context_manager.make_retrieve_tool())
+
+        # Phase 4: Memory
+        observable_memory: ObservableMemoryStore | None = None
+        if opts.memory_enabled and opts.memory_strategy != MemoryRetrievalStrategy.NONE:
+            retriever = MemoryRetriever(
+                self.memory_store,
+                strategy=opts.memory_strategy,
+                top_k=opts.memory_top_k,
+            )
+            registry.register(SaveMemoryTool(self.memory_store))
+            registry.register(SearchMemoryTool(retriever))
+
+            def _on_mem(rid: str, items: list[dict[str, Any]]) -> None:
+                rec.context_snapshot.injected_memories = items
+                self.bus.publish(rid, "memory.injected", {"run_id": rid, "items": items})
+
+            observable_memory = ObservableMemoryStore(
+                retriever,
+                run_id=run_id,
+                on_retrieved=_on_mem,
+            )
+
+        # Phase 4: Skills
+        observable_skills: ObservableSkillProvider | None = None
+        if opts.skills_enabled:
+            self.skill_registry.strategy = opts.skill_strategy
+            registry.register(DiscoverSkillsTool(self.skill_registry))
+            registry.register(LoadSkillTool(self.skill_registry))
+
+            def _on_skills(rid: str, items: list[dict[str, Any]]) -> None:
+                rec.context_snapshot.injected_skills = items
+                self.bus.publish(rid, "skills.injected", {"run_id": rid, "items": items})
+
+            observable_skills = ObservableSkillProvider(
+                self.skill_registry,
+                run_id=run_id,
+                disabled_skills=set(self.settings.disabled_skills),
+                on_discovered=_on_skills,
+            )
+
+        # Phase 5: Reliability, Permissions, Budget, Checkpoints
+        recovery_policy = DefaultErrorRecoveryPolicy() if opts.reliable_mode else None
+
+        def _on_loop(rid: str, step: int, directive: str, count: int, will_abort: bool) -> None:
+            self.bus.publish(
+                rid,
+                "loop.directive",
+                {
+                    "run_id": rid,
+                    "step": step,
+                    "directive": directive,
+                    "intervention_count": count,
+                    "will_abort": will_abort,
+                },
+            )
+
+        loop_detector = (
+            ObservableLoopDetector(run_id=run_id, on_directive=_on_loop)
+            if opts.reliable_mode
+            else None
+        )
+        budget_guard = (
+            RunBudgetGuard(max_tokens=opts.max_run_tokens)
+            if opts.max_run_tokens is not None
+            else None
+        )
+
+        permission_policy: ToolPermissionPolicy | None = None
+        if self.settings.denied_tools or self.settings.approval_required_tools:
+            permission_policy = ToolPermissionPolicy(
+                denied_tools=set(self.settings.denied_tools),
+                approval_required_tools=set(self.settings.approval_required_tools),
+            )
+            permission_policy.approval_handler = self.gate.make_approval_handler(
+                run_id,
+                workspace=str(workspace),
+                sandbox_backend=sandbox_backend.name,
+                policy=permission_policy,
+            )
+
+        run_checkpoint_store = SQLiteCheckpointStore(
+            self.checkpoint_db_path,
+            reconcile_handler=self.gate.make_reconcile_handler(run_id),
+        )
+
+        # Phase 2: Composite TraceSink (JSONL + SSE)
+        extra_secrets = [self.settings.api_key] if self.settings.api_key else []
+        redactor = TraceRedactor(extra_secret_values=extra_secrets)
+        jsonl_sink = JSONLTraceRecorder(
+            file_path=self._trace_path(run_id),
+            redactor=redactor,
+        )
+
+        agent_holder: dict[str, Agent] = {}
+
+        def _on_trace_event(event: TraceEvent) -> None:
+            rec.updated_at = event.timestamp
+            if event.event == EventType.RUN_START:
+                ag = agent_holder.get("agent")
+                if ag is not None and ag.messages:
+                    # Apply pinned constraints onto the latest user message via Message.metadata
+                    latest_user = next(
+                        (m for m in reversed(ag.messages) if m.role == Role.USER),
+                        None,
+                    )
+                    if latest_user is not None:
+                        all_pins = list(rec.pinned_constraints)
+                        for c in extra_constraints or []:
+                            if c not in all_pins:
+                                all_pins.append(c)
+                        if pin_new_user_message and latest_user.content:
+                            mark_non_compressible(latest_user, constraints=all_pins or [latest_user.content])
+                        elif all_pins:
+                            mark_non_compressible(latest_user, constraints=all_pins)
+            elif event.event == EventType.STEP_START:
+                rec.steps = max(rec.steps, event.step)
+            elif event.event == EventType.TOOL_CALL:
+                rec.tool_calls_count += 1
+            elif event.event == EventType.CONTEXT_MODIFY and event.metadata:
+                rec.context_snapshot.compaction_count += 1
+                raw_state = event.metadata.get("structured_state")
+                if raw_state:
+                    try:
+                        rec.context_snapshot.structured_state = StructuredTaskState.model_validate(
+                            raw_state
+                        )
+                    except Exception:
+                        pass
+            elif event.event == EventType.RUN_END:
+                if event.status:
+                    rec.status = event.status
+                if event.total_tokens is not None:
+                    rec.total_tokens = event.total_tokens
+                if event.total_steps is not None:
+                    rec.steps = event.total_steps
+                if event.tool_calls_count is not None:
+                    rec.tool_calls_count = event.tool_calls_count
+                if event.output is not None:
+                    rec.output = event.output
+
+        def _on_after_model(
+            rid: str,
+            step: int,
+            req_messages: list[Message],
+            tools_schemas: list[dict[str, Any]],
+            response: ModelResponse,
+        ) -> None:
+            ag = agent_holder.get("agent")
+            all_msgs = ag.messages if ag is not None else req_messages
+            if context_manager is not None:
+                budget_rep = context_manager.last_budget_report or measure_budget(
+                    req_messages, tools_schemas, budget, self._estimator
+                )
+                cache_rep = context_manager.cache_report()
+                struct_state = (
+                    context_manager.last_compaction.structured_state
+                    if context_manager.last_compaction
+                    and context_manager.last_compaction.structured_state
+                    else rec.context_snapshot.structured_state
+                )
+            else:
+                budget_rep = measure_budget(req_messages, tools_schemas, budget, self._estimator)
+                cache_rep = None
+                struct_state = rec.context_snapshot.structured_state
+
+            extracted = extract_constraints(all_msgs)
+            merged_pins = list(rec.pinned_constraints)
+            for c in extracted:
+                if c not in merged_pins:
+                    merged_pins.append(c)
+
+            rec.context_snapshot = ContextSnapshot(
+                budget_report=budget_rep,
+                context_window=budget.total_window,
+                compaction_trigger_ratio=budget.compaction_trigger_ratio,
+                strategy=opts.context_strategy.value,
+                cache_report=cache_rep,
+                pinned_constraints=merged_pins,
+                structured_state=struct_state,
+                compaction_count=rec.context_snapshot.compaction_count,
+                injected_memories=rec.context_snapshot.injected_memories,
+                injected_skills=rec.context_snapshot.injected_skills,
+            )
+            rec.total_tokens += response.usage.total_tokens
+            self.bus.publish(rid, "context.snapshot", rec.context_snapshot.model_dump(mode="json"))
+
+        def _on_after_tool(rid: str, step: int, call: ToolCall, result: ToolResult) -> None:
+            if result.ok and call.name == "write_file":
+                path_arg = call.arguments.get("path")
+                if isinstance(path_arg, str) and path_arg not in rec.touched_files:
+                    rec.touched_files.append(path_arg)
+                    self.bus.publish(
+                        rid,
+                        "workspace.touched",
+                        {"run_id": rid, "path": path_arg, "touched_files": list(rec.touched_files)},
+                    )
+
+        sse_sink = SSEQueueTraceSink(
+            self.bus,
+            redactor=redactor,
+            on_event=_on_trace_event,
+            on_after_model_response=_on_after_model,
+            on_after_tool_result=_on_after_tool,
+        )
+        composite_sink = CompositeTraceSink([jsonl_sink, sse_sink])
+
+        adapter = self._build_model_adapter(rec.model)
+        agent = Agent(
+            model=adapter,
+            registry=registry,
+            config=agent_cfg,
+            trace_sink=composite_sink,
+            context_manager=context_manager,
+            memory_store=observable_memory,
+            skill_provider=observable_skills,
+            memory_top_k=opts.memory_top_k,
+            skill_top_k=opts.skill_top_k,
+            recovery_policy=recovery_policy,
+            loop_detector=loop_detector,
+            checkpoint_store=run_checkpoint_store,
+            permission_policy=permission_policy,
+            budget_guard=budget_guard,
+        )
+        agent_holder["agent"] = agent
+        return agent, context_manager, adapter, run_checkpoint_store
+
+    # ------------------------------------------------------------------
+    # Start / Resume / Stop runs
+    # ------------------------------------------------------------------
+
+    async def start_run(self, req: CreateRunRequest) -> RunDetailResponse:
+        now = _utc_now_iso()
+
+        if req.continue_run_id and req.continue_run_id in self._runs:
+            run_id = req.continue_run_id
+            rec = self._runs[run_id]
+            existing_rt = self._active.get(run_id)
+            if existing_rt and existing_rt.task and not existing_rt.task.done():
+                raise RuntimeError(f"Run '{run_id}' is already running.")
+            if req.workspace:
+                rec.workspace = str(Path(req.workspace).expanduser().resolve())
+            if req.model:
+                rec.model = req.model
+            if req.harness:
+                rec.harness = req.harness
+            rec.task = req.task
+            rec.status = RunStatus.RUNNING.value
+            rec.error = None
+            rec.updated_at = now
+        else:
+            run_id = f"run_{uuid4().hex[:8]}"
+            ws_str = req.workspace or self.settings.default_workspace
+            ws_path = Path(ws_str).expanduser().resolve()
+            if not ws_path.is_dir():
+                raise ValueError(f"Workspace directory does not exist: {ws_path}")
+
+            opts = req.harness or self.settings.harness.model_copy(deep=True)
+            model_name = req.model or self.settings.model
+            rec = RunMetaRecord(
+                run_id=run_id,
+                title=req.title.strip() if req.title else _derive_title(req.task),
+                task=req.task,
+                status=RunStatus.RUNNING.value,
+                workspace=str(ws_path),
+                model=model_name,
+                harness=opts,
+                created_at=now,
+                updated_at=now,
+                pinned_constraints=list(req.pinned_constraints),
+                context_snapshot=ContextSnapshot(
+                    context_window=opts.context_window,
+                    strategy=opts.context_strategy.value,
+                    pinned_constraints=list(req.pinned_constraints),
+                ),
+            )
+            self._runs[run_id] = rec
+
+        if req.pinned_constraints:
+            for c in req.pinned_constraints:
+                if c not in rec.pinned_constraints:
+                    rec.pinned_constraints.append(c)
+
+        agent, context_manager, adapter, run_cp_store = self._build_agent_bundle(
+            run_id=run_id,
+            rec=rec,
+            pin_new_user_message=req.pin_message,
+            extra_constraints=req.pinned_constraints,
+        )
+
+        # If continuing an existing run, seed prior messages from checkpoint
+        if req.continue_run_id:
+            prev_state = self.checkpoint_store.load_state(run_id)
+            if prev_state is not None and prev_state.messages:
+                agent.messages = list(prev_state.messages)
+
+        self._save_runs_meta()
+
+        async def _runner() -> None:
+            try:
+                result = await agent.run(req.task, run_id=run_id)
+                rec.status = result.status.value
+                rec.output = result.output
+                rec.steps = result.steps
+                rec.tool_calls_count = result.tool_calls_count
+                rec.total_tokens = result.usage.total_tokens
+            except asyncio.CancelledError:
+                rec.status = "cancelled"
+                rec.error = "Run cancelled by user."
+                self.bus.publish(
+                    run_id,
+                    "run.cancelled",
+                    {"run_id": run_id, "status": "cancelled"},
+                )
+            except RecoveryConflictError as exc:
+                rec.status = RunStatus.PAUSED_RECONCILIATION.value
+                rec.error = str(exc)
+            except BudgetExceededError as exc:
+                rec.status = RunStatus.BUDGET_EXCEEDED.value
+                rec.error = str(exc)
+            except LoopAbortError as exc:
+                rec.status = RunStatus.ABORTED_LOOP.value
+                rec.error = str(exc)
+            except MaxStepsExceeded as exc:
+                rec.status = RunStatus.MAX_STEPS_EXCEEDED.value
+                rec.error = str(exc)
+            except (ModelError, Exception) as exc:
+                rec.status = RunStatus.FAILED.value
+                rec.error = f"{type(exc).__name__}: {exc}"
+                self.bus.publish(
+                    run_id,
+                    "run.error",
+                    {
+                        "run_id": run_id,
+                        "error_type": type(exc).__name__,
+                        "error": str(exc),
+                        "status": rec.status,
+                    },
+                )
+            finally:
+                rec.updated_at = _utc_now_iso()
+                self._save_runs_meta()
+                if isinstance(adapter, OpenAICompatibleAdapter):
+                    await adapter.aclose()
+                run_cp_store.close()
+                self.bus.publish(
+                    run_id,
+                    "run.status",
+                    {
+                        "run_id": run_id,
+                        "status": rec.status,
+                        "resumable": self._is_resumable(run_id, rec.status),
+                        "error": rec.error,
+                    },
+                )
+                self.bus.close_run(run_id)
+
+        task_handle = asyncio.create_task(_runner(), name=f"miniharness-run-{run_id}")
+        self._active[run_id] = ActiveRunRuntime(
+            run_id=run_id,
+            agent=agent,
+            context_manager=context_manager,
+            task=task_handle,
+            adapter=adapter,
+            checkpoint_store=run_cp_store,
+        )
+        return self.get_run_detail(run_id)
+
+    async def resume_run(self, run_id: str) -> RunDetailResponse:
+        cp_state = self.checkpoint_store.load_state(run_id)
+        if cp_state is None:
+            raise KeyError(f"No checkpoint found for run '{run_id}'.")
+
+        existing_rt = self._active.get(run_id)
+        if existing_rt and existing_rt.task and not existing_rt.task.done():
+            raise RuntimeError(f"Run '{run_id}' is already running.")
+
+        rec = self._runs.get(run_id)
+        if rec is None:
+            rec = RunMetaRecord(
+                run_id=run_id,
+                title=_derive_title(cp_state.task),
+                task=cp_state.task,
+                status=RunStatus.RUNNING.value,
+                workspace=self.settings.default_workspace,
+                model=self.settings.model,
+                harness=self.settings.harness.model_copy(deep=True),
+                created_at=cp_state.updated_at,
+                updated_at=_utc_now_iso(),
+                steps=cp_state.step,
+                tool_calls_count=cp_state.tool_calls_count,
+                total_tokens=cp_state.total_tokens,
+            )
+            self._runs[run_id] = rec
+        else:
+            rec.status = RunStatus.RUNNING.value
+            rec.error = None
+            rec.updated_at = _utc_now_iso()
+
+        agent, context_manager, adapter, run_cp_store = self._build_agent_bundle(
+            run_id=run_id,
+            rec=rec,
+        )
+        self._save_runs_meta()
+
+        async def _resumer() -> None:
+            try:
+                result = await agent.resume(run_id)
+                rec.status = result.status.value
+                rec.output = result.output
+                rec.steps = result.steps
+                rec.tool_calls_count = result.tool_calls_count
+                rec.total_tokens = result.usage.total_tokens
+            except asyncio.CancelledError:
+                rec.status = "cancelled"
+                rec.error = "Run cancelled by user."
+                self.bus.publish(
+                    run_id,
+                    "run.cancelled",
+                    {"run_id": run_id, "status": "cancelled"},
+                )
+            except RecoveryConflictError as exc:
+                rec.status = RunStatus.PAUSED_RECONCILIATION.value
+                rec.error = str(exc)
+            except BudgetExceededError as exc:
+                rec.status = RunStatus.BUDGET_EXCEEDED.value
+                rec.error = str(exc)
+            except LoopAbortError as exc:
+                rec.status = RunStatus.ABORTED_LOOP.value
+                rec.error = str(exc)
+            except MaxStepsExceeded as exc:
+                rec.status = RunStatus.MAX_STEPS_EXCEEDED.value
+                rec.error = str(exc)
+            except (ModelError, Exception) as exc:
+                rec.status = RunStatus.FAILED.value
+                rec.error = f"{type(exc).__name__}: {exc}"
+                self.bus.publish(
+                    run_id,
+                    "run.error",
+                    {
+                        "run_id": run_id,
+                        "error_type": type(exc).__name__,
+                        "error": str(exc),
+                        "status": rec.status,
+                    },
+                )
+            finally:
+                rec.updated_at = _utc_now_iso()
+                self._save_runs_meta()
+                if isinstance(adapter, OpenAICompatibleAdapter):
+                    await adapter.aclose()
+                run_cp_store.close()
+                self.bus.publish(
+                    run_id,
+                    "run.status",
+                    {
+                        "run_id": run_id,
+                        "status": rec.status,
+                        "resumable": self._is_resumable(run_id, rec.status),
+                        "error": rec.error,
+                    },
+                )
+                self.bus.close_run(run_id)
+
+        task_handle = asyncio.create_task(_resumer(), name=f"miniharness-resume-{run_id}")
+        self._active[run_id] = ActiveRunRuntime(
+            run_id=run_id,
+            agent=agent,
+            context_manager=context_manager,
+            task=task_handle,
+            adapter=adapter,
+            checkpoint_store=run_cp_store,
+        )
+        return self.get_run_detail(run_id)
+
+    def stop_run(self, run_id: str) -> bool:
+        self.gate.cancel_run(run_id)
+        rt = self._active.get(run_id)
+        if rt is not None and rt.task is not None and not rt.task.done():
+            rt.task.cancel()
+            return True
+        return False
+
+    def is_run_active(self, run_id: str) -> bool:
+        rt = self._active.get(run_id)
+        return rt is not None and rt.task is not None and not rt.task.done()
