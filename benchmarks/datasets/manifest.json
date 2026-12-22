@@ -1,0 +1,25 @@
+{
+  "dataset_version": "miniharness-phase2-v1.0",
+  "description": "Pinned Phase 2 V0 baseline benchmark suite: 20 adapted public tasks (12 dev / 8 held-out test) + 8 custom stress tasks.",
+  "disclaimer": "These tasks are fixed-version curated subsets adapted with custom MiniHarness adapters for controlled Harness comparison. Do not report them as official full BFCL or AgentBench leaderboard scores.",
+  "files": {
+    "public": [
+      "bfcl_subset.json",
+      "agentbench_subset.json"
+    ],
+    "stress": [
+      "stress_tasks.json"
+    ]
+  },
+  "counts": {
+    "bfcl_basic_irrelevance": 4,
+    "bfcl_multi_tool": 4,
+    "bfcl_multi_turn": 4,
+    "agentbench_db": 4,
+    "agentbench_os": 4,
+    "public_total": 20,
+    "public_dev": 12,
+    "public_test": 8,
+    "stress_total": 8
+  }
+}

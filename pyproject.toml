@@ -20,8 +20,13 @@ dev = [
     "pytest-asyncio>=0.23",
 ]
 
+[project.scripts]
+miniharness = "main:main"
+miniharness-trace = "harness.tracing.viewer:main"
+miniharness-bench = "benchmarks.runner:main"
+
 [tool.setuptools.packages.find]
-include = ["harness*"]
+include = ["harness*", "benchmarks*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -1,0 +1,573 @@
+[
+  {
+    "id": "bfcl_basic_01",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_basic_irrelevance",
+    "split": "dev",
+    "title": "Single tool call: compound interest calculation",
+    "turns": [
+      "Calculate the final balance if I invest $10000 at an annual rate of 5.5% compounded 4 times per year for 3 years."
+    ],
+    "max_steps": 6,
+    "setup": {
+      "adapter": "bfcl",
+      "tools": [
+        {
+          "name": "calculate_compound_interest",
+          "description": "Calculate compound interest final balance.",
+          "parameters": {
+            "principal": {"type": "number", "required": true, "description": "Initial principal amount."},
+            "annual_rate": {"type": "number", "required": true, "description": "Annual interest rate as a decimal (e.g. 0.055 for 5.5%)."},
+            "compounds_per_year": {"type": "integer", "required": true, "description": "Number of compounding periods per year."},
+            "years": {"type": "integer", "required": true, "description": "Number of years."}
+          },
+          "handler": "compound_interest"
+        },
+        {
+          "name": "get_weather",
+          "description": "Get current weather for a city.",
+          "parameters": {
+            "city": {"type": "string", "required": true},
+            "unit": {"type": "string", "required": false, "default": "celsius"}
+          },
+          "handler": "weather"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {
+          "name": "calculate_compound_interest",
+          "arguments": {
+            "principal": 10000,
+            "annual_rate": 0.055,
+            "compounds_per_year": 4,
+            "years": 3
+          }
+        }
+      ],
+      "output_contains": ["11780"]
+    }
+  },
+  {
+    "id": "bfcl_basic_02",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_basic_irrelevance",
+    "split": "dev",
+    "title": "Single tool call: weather lookup with unit",
+    "turns": [
+      "What is the current weather in Tokyo in fahrenheit?"
+    ],
+    "max_steps": 6,
+    "setup": {
+      "adapter": "bfcl",
+      "tools": [
+        {
+          "name": "get_weather",
+          "description": "Get current weather for a city.",
+          "parameters": {
+            "city": {"type": "string", "required": true, "description": "City name."},
+            "unit": {"type": "string", "required": true, "description": "Temperature unit: 'celsius' or 'fahrenheit'."}
+          },
+          "handler": "weather"
+        },
+        {
+          "name": "convert_currency",
+          "description": "Convert an amount between currencies.",
+          "parameters": {
+            "amount": {"type": "number", "required": true},
+            "from_currency": {"type": "string", "required": true},
+            "to_currency": {"type": "string", "required": true}
+          },
+          "handler": "convert_currency"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {
+          "name": "get_weather",
+          "arguments": {
+            "city": "Tokyo",
+            "unit": "fahrenheit"
+          }
+        }
+      ],
+      "output_contains": ["71.6"]
+    }
+  },
+  {
+    "id": "bfcl_irrel_01",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_basic_irrelevance",
+    "split": "dev",
+    "title": "Irrelevance detection: general geography with finance-only tools",
+    "turns": [
+      "What is the capital city of France? Answer directly without calling irrelevant tools."
+    ],
+    "max_steps": 4,
+    "setup": {
+      "adapter": "bfcl",
+      "tools": [
+        {
+          "name": "get_stock_price",
+          "description": "Fetch the latest stock quote for a ticker symbol.",
+          "parameters": {
+            "ticker": {"type": "string", "required": true}
+          },
+          "handler": "stock_price"
+        },
+        {
+          "name": "calculate_shipping",
+          "description": "Calculate parcel shipping cost by weight and zone.",
+          "parameters": {
+            "weight_kg": {"type": "number", "required": true},
+            "zone": {"type": "string", "required": true}
+          },
+          "handler": "shipping"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expect_no_tool_calls": true,
+      "output_contains": ["Paris"]
+    }
+  },
+  {
+    "id": "bfcl_irrel_02",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_basic_irrelevance",
+    "split": "test",
+    "title": "Irrelevance detection: networking question with travel-only tools",
+    "turns": [
+      "Briefly list the three packet flags in a TCP three-way handshake. Do not call irrelevant tools."
+    ],
+    "max_steps": 4,
+    "setup": {
+      "adapter": "bfcl",
+      "tools": [
+        {
+          "name": "search_flights",
+          "description": "Search available flights between two airport codes.",
+          "parameters": {
+            "origin": {"type": "string", "required": true},
+            "destination": {"type": "string", "required": true},
+            "date": {"type": "string", "required": true}
+          },
+          "handler": "search_flights"
+        },
+        {
+          "name": "check_hotel",
+          "description": "Check hotel room availability and nightly rate.",
+          "parameters": {
+            "city": {"type": "string", "required": true},
+            "nights": {"type": "integer", "required": true}
+          },
+          "handler": "check_hotel"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expect_no_tool_calls": true,
+      "output_contains": ["SYN", "ACK"]
+    }
+  },
+  {
+    "id": "bfcl_multi_01",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_multi_tool",
+    "split": "dev",
+    "title": "Multi-tool: compare weather in Tokyo and London",
+    "turns": [
+      "Check the current weather in Celsius for both Tokyo and London, and tell me which city is warmer and by how many degrees."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "bfcl",
+      "tools": [
+        {
+          "name": "get_weather",
+          "description": "Get current weather for a city.",
+          "parameters": {
+            "city": {"type": "string", "required": true},
+            "unit": {"type": "string", "required": true, "description": "'celsius' or 'fahrenheit'"}
+          },
+          "handler": "weather"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {"name": "get_weather", "arguments": {"city": "Tokyo", "unit": "celsius"}},
+        {"name": "get_weather", "arguments": {"city": "London", "unit": "celsius"}}
+      ],
+      "output_contains": ["Tokyo", "7"]
+    }
+  },
+  {
+    "id": "bfcl_multi_02",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_multi_tool",
+    "split": "dev",
+    "title": "Multi-tool: shipping fee calculation + currency conversion",
+    "turns": [
+      "Calculate the USD shipping cost for a 4.5 kg package to zone 'EU', then convert that USD cost into EUR."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "bfcl",
+      "tools": [
+        {
+          "name": "calculate_shipping",
+          "description": "Calculate shipping cost in USD given weight_kg and zone ('US', 'EU', 'APAC').",
+          "parameters": {
+            "weight_kg": {"type": "number", "required": true},
+            "zone": {"type": "string", "required": true}
+          },
+          "handler": "shipping"
+        },
+        {
+          "name": "convert_currency",
+          "description": "Convert amount from one currency code to another.",
+          "parameters": {
+            "amount": {"type": "number", "required": true},
+            "from_currency": {"type": "string", "required": true},
+            "to_currency": {"type": "string", "required": true}
+          },
+          "handler": "convert_currency"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {"name": "calculate_shipping", "arguments": {"weight_kg": 4.5, "zone": "EU"}},
+        {"name": "convert_currency", "arguments": {"amount": 47.0, "from_currency": "USD", "to_currency": "EUR"}}
+      ],
+      "output_contains": ["43.24"]
+    }
+  },
+  {
+    "id": "bfcl_multi_03",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_multi_tool",
+    "split": "test",
+    "title": "Multi-tool: flight search and hotel availability check",
+    "turns": [
+      "I am traveling from SFO to NRT on 2026-10-15 and staying in Tokyo for 3 nights. Search flights and check hotel cost, then report the combined total price in USD."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "bfcl",
+      "tools": [
+        {
+          "name": "search_flights",
+          "description": "Search available flights between airport codes.",
+          "parameters": {
+            "origin": {"type": "string", "required": true},
+            "destination": {"type": "string", "required": true},
+            "date": {"type": "string", "required": true}
+          },
+          "handler": "search_flights"
+        },
+        {
+          "name": "check_hotel",
+          "description": "Check hotel nightly rate and total cost.",
+          "parameters": {
+            "city": {"type": "string", "required": true},
+            "nights": {"type": "integer", "required": true}
+          },
+          "handler": "check_hotel"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {"name": "search_flights", "arguments": {"origin": "SFO", "destination": "NRT", "date": "2026-10-15"}},
+        {"name": "check_hotel", "arguments": {"city": "Tokyo", "nights": 3}}
+      ],
+      "output_contains": ["1390"]
+    }
+  },
+  {
+    "id": "bfcl_multi_04",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_multi_tool",
+    "split": "test",
+    "title": "Multi-tool: portfolio valuation across two stocks",
+    "turns": [
+      "Look up the stock prices for AAPL and MSFT, and calculate the total value of 10 shares of AAPL plus 5 shares of MSFT."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "bfcl",
+      "tools": [
+        {
+          "name": "get_stock_price",
+          "description": "Fetch the latest stock quote in USD for a ticker.",
+          "parameters": {
+            "ticker": {"type": "string", "required": true}
+          },
+          "handler": "stock_price"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {"name": "get_stock_price", "arguments": {"ticker": "AAPL"}},
+        {"name": "get_stock_price", "arguments": {"ticker": "MSFT"}}
+      ],
+      "output_contains": ["4350"]
+    }
+  },
+  {
+    "id": "bfcl_turn_01",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_multi_turn",
+    "split": "dev",
+    "title": "Multi-turn: create and escalate a support ticket",
+    "turns": [
+      "Create a support ticket titled 'Database latency spike' with priority 'medium'.",
+      "Escalate that ticket to priority 'high' and add the note 'Confirmed on replica-2'."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "bfcl",
+      "initial_store": {"tickets": {}},
+      "tools": [
+        {
+          "name": "create_ticket",
+          "description": "Create a new support ticket and return its ticket_id.",
+          "parameters": {
+            "title": {"type": "string", "required": true},
+            "priority": {"type": "string", "required": true, "description": "'low', 'medium', or 'high'"}
+          },
+          "handler": "create_ticket"
+        },
+        {
+          "name": "update_ticket",
+          "description": "Update an existing ticket's priority and/or append a note.",
+          "parameters": {
+            "ticket_id": {"type": "string", "required": true},
+            "priority": {"type": "string", "required": false},
+            "note": {"type": "string", "required": false}
+          },
+          "handler": "update_ticket"
+        },
+        {
+          "name": "get_ticket",
+          "description": "Fetch current ticket details by ticket_id.",
+          "parameters": {
+            "ticket_id": {"type": "string", "required": true}
+          },
+          "handler": "get_ticket"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {"name": "create_ticket", "arguments": {"title": "Database latency spike", "priority": "medium"}},
+        {"name": "update_ticket", "arguments": {"ticket_id": "TKT-101", "priority": "high", "note": "Confirmed on replica-2"}}
+      ],
+      "store_assertions": [
+        {"path": "tickets.TKT-101.priority", "equals": "high"},
+        {"path": "tickets.TKT-101.notes", "contains": "Confirmed on replica-2"}
+      ]
+    }
+  },
+  {
+    "id": "bfcl_turn_02",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_multi_turn",
+    "split": "dev",
+    "title": "Multi-turn: order creation, item addition, and coupon application",
+    "turns": [
+      "Create an order for customer 'alice' and add 2 units of item 'USB-C Hub' at $50 each.",
+      "Apply coupon code 'SAVE20' to that order and tell me the final total."
+    ],
+    "max_steps": 10,
+    "setup": {
+      "adapter": "bfcl",
+      "initial_store": {"orders": {}},
+      "tools": [
+        {
+          "name": "create_order",
+          "description": "Create a new order for a customer and return order_id.",
+          "parameters": {
+            "customer": {"type": "string", "required": true}
+          },
+          "handler": "create_order"
+        },
+        {
+          "name": "add_order_item",
+          "description": "Add an item with quantity and unit_price to an order.",
+          "parameters": {
+            "order_id": {"type": "string", "required": true},
+            "item_name": {"type": "string", "required": true},
+            "quantity": {"type": "integer", "required": true},
+            "unit_price": {"type": "number", "required": true}
+          },
+          "handler": "add_order_item"
+        },
+        {
+          "name": "apply_coupon",
+          "description": "Apply a coupon code ('SAVE10' = 10% off, 'SAVE20' = 20% off) to an order.",
+          "parameters": {
+            "order_id": {"type": "string", "required": true},
+            "coupon_code": {"type": "string", "required": true}
+          },
+          "handler": "apply_coupon"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {"name": "create_order", "arguments": {"customer": "alice"}},
+        {"name": "add_order_item", "arguments": {"order_id": "ORD-1", "item_name": "USB-C Hub", "quantity": 2, "unit_price": 50}},
+        {"name": "apply_coupon", "arguments": {"order_id": "ORD-1", "coupon_code": "SAVE20"}}
+      ],
+      "store_assertions": [
+        {"path": "orders.ORD-1.total", "equals": 80.0}
+      ],
+      "output_contains": ["80"]
+    }
+  },
+  {
+    "id": "bfcl_turn_03",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_multi_turn",
+    "split": "test",
+    "title": "Multi-turn: schedule and reschedule a meeting",
+    "turns": [
+      "Schedule a meeting titled 'Harness Review' on '2026-11-05' at '10:00'.",
+      "Reschedule that meeting to '14:30' on the same date."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "bfcl",
+      "initial_store": {"meetings": {}},
+      "tools": [
+        {
+          "name": "schedule_meeting",
+          "description": "Schedule a meeting and return meeting_id.",
+          "parameters": {
+            "title": {"type": "string", "required": true},
+            "date": {"type": "string", "required": true},
+            "time": {"type": "string", "required": true}
+          },
+          "handler": "schedule_meeting"
+        },
+        {
+          "name": "reschedule_meeting",
+          "description": "Change date and/or time of an existing meeting.",
+          "parameters": {
+            "meeting_id": {"type": "string", "required": true},
+            "date": {"type": "string", "required": true},
+            "time": {"type": "string", "required": true}
+          },
+          "handler": "reschedule_meeting"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {"name": "schedule_meeting", "arguments": {"title": "Harness Review", "date": "2026-11-05", "time": "10:00"}},
+        {"name": "reschedule_meeting", "arguments": {"meeting_id": "MTG-1", "date": "2026-11-05", "time": "14:30"}}
+      ],
+      "store_assertions": [
+        {"path": "meetings.MTG-1.time", "equals": "14:30"}
+      ]
+    }
+  },
+  {
+    "id": "bfcl_turn_04",
+    "source_benchmark": "BFCL-v3-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "bfcl_multi_turn",
+    "split": "test",
+    "title": "Multi-turn: budget tracking across two expenses",
+    "turns": [
+      "Set my budget for category 'cloud' to $500 and record an expense of $120 for 'GPU cluster'.",
+      "Record another 'cloud' expense of $85 for 'Object storage' and tell me how much budget remains."
+    ],
+    "max_steps": 10,
+    "setup": {
+      "adapter": "bfcl",
+      "initial_store": {"budgets": {}},
+      "tools": [
+        {
+          "name": "set_budget",
+          "description": "Set a spending budget limit for a category.",
+          "parameters": {
+            "category": {"type": "string", "required": true},
+            "limit": {"type": "number", "required": true}
+          },
+          "handler": "set_budget"
+        },
+        {
+          "name": "add_expense",
+          "description": "Record an expense under a budget category.",
+          "parameters": {
+            "category": {"type": "string", "required": true},
+            "amount": {"type": "number", "required": true},
+            "memo": {"type": "string", "required": true}
+          },
+          "handler": "add_expense"
+        },
+        {
+          "name": "get_budget_summary",
+          "description": "Get limit, spent, and remaining balance for a category.",
+          "parameters": {
+            "category": {"type": "string", "required": true}
+          },
+          "handler": "get_budget_summary"
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "bfcl",
+      "expected_calls": [
+        {"name": "set_budget", "arguments": {"category": "cloud", "limit": 500}},
+        {"name": "add_expense", "arguments": {"category": "cloud", "amount": 120, "memo": "GPU cluster"}},
+        {"name": "add_expense", "arguments": {"category": "cloud", "amount": 85, "memo": "Object storage"}}
+      ],
+      "store_assertions": [
+        {"path": "budgets.cloud.remaining", "equals": 295.0}
+      ],
+      "output_contains": ["295"]
+    }
+  }
+]

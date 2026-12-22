@@ -12,20 +12,24 @@ from dotenv import load_dotenv
 from harness import (
     Agent,
     AgentConfig,
+    JSONLTraceRecorder,
     MaxStepsExceeded,
     ModelConfig,
     ModelError,
     OpenAICompatibleAdapter,
     SandboxConfig,
     SandboxMode,
+    TraceRedactor,
     create_builtin_registry,
+    load_trace,
+    render_terminal,
 )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="miniharness",
-        description="MiniHarness Phase 1 — Minimal general-purpose Agent CLI",
+        description="MiniHarness — General-purpose Agent CLI (Phases 1–2)",
     )
     parser.add_argument(
         "task",
@@ -57,6 +61,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Sandbox isolation mode for run_python/run_shell (default: auto).",
     )
+    parser.add_argument(
+        "--trace-dir",
+        type=Path,
+        default=None,
+        help="Directory to write structured JSONL execution traces (Phase 2).",
+    )
+    parser.add_argument(
+        "--show-trace",
+        action="store_true",
+        help="Print the terminal Trace summary after task completion (requires --trace-dir).",
+    )
     return parser
 
 
@@ -86,14 +101,34 @@ async def run_cli(args: argparse.Namespace) -> int:
         tool_timeout_seconds=agent_cfg.tool_timeout_seconds,
     )
 
+    trace_recorder: JSONLTraceRecorder | None = None
+    if args.trace_dir is not None:
+        extra_secrets = [model_cfg.api_key] if model_cfg.api_key else []
+        trace_recorder = JSONLTraceRecorder(
+            output_dir=args.trace_dir,
+            redactor=TraceRedactor(extra_secret_values=extra_secrets),
+        )
+
     async with OpenAICompatibleAdapter(model_cfg) as adapter:
-        agent = Agent(model=adapter, registry=registry, config=agent_cfg)
+        agent = Agent(
+            model=adapter,
+            registry=registry,
+            config=agent_cfg,
+            trace_sink=trace_recorder,
+        )
 
         if args.task:
-            return await _execute_task(agent, args.task)
+            return await _execute_task(
+                agent,
+                args.task,
+                trace_recorder=trace_recorder,
+                show_trace=args.show_trace,
+            )
 
-        print(f"MiniHarness Phase 1 | model={model_cfg.model} | workspace={workspace}")
+        print(f"MiniHarness | model={model_cfg.model} | workspace={workspace}")
         print(f"Registered tools: {', '.join(registry.list_names())}")
+        if args.trace_dir is not None:
+            print(f"Tracing enabled -> {args.trace_dir.resolve()}")
         print("Type a task and press Enter (type 'exit' or 'quit' to stop, '/reset' to clear history).\n")
 
         while True:
@@ -110,10 +145,21 @@ async def run_cli(args: argparse.Namespace) -> int:
                 agent.reset()
                 print("(conversation history cleared)\n")
                 continue
-            await _execute_task(agent, task)
+            await _execute_task(
+                agent,
+                task,
+                trace_recorder=trace_recorder,
+                show_trace=args.show_trace,
+            )
 
 
-async def _execute_task(agent: Agent, task: str) -> int:
+async def _execute_task(
+    agent: Agent,
+    task: str,
+    *,
+    trace_recorder: JSONLTraceRecorder | None = None,
+    show_trace: bool = False,
+) -> int:
     try:
         result = await agent.run(task)
     except MaxStepsExceeded as exc:
@@ -131,6 +177,13 @@ async def _execute_task(agent: Agent, task: str) -> int:
         f"tokens={result.usage.total_tokens} "
         f"(in={result.usage.input_tokens}, out={result.usage.output_tokens})]\n"
     )
+    if trace_recorder is not None:
+        trace_path = trace_recorder.trace_path_for(result.run_id)
+        print(f"[trace saved to {trace_path}]")
+        if show_trace:
+            print()
+            print(render_terminal(load_trace(trace_path)))
+            print()
     return 0
 
 

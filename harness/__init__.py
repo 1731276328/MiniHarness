@@ -19,14 +19,28 @@ from harness.messages import FinishReason, Message, ModelResponse, Role, TokenUs
 from harness.models import BaseModelAdapter, OpenAICompatibleAdapter
 from harness.state import RunResult, RunStatus
 from harness.tools import BaseTool, ToolExecutor, ToolRegistry, ToolResult, WorkspaceGuard, create_builtin_registry
+from harness.tracing import (
+    EventType,
+    JSONLTraceRecorder,
+    TraceEvent,
+    TraceRedactor,
+    TraceSummary,
+    export_html,
+    load_trace,
+    render_html,
+    render_terminal,
+    summarize_trace,
+)
 
 __all__ = [
     "Agent",
     "AgentConfig",
     "BaseModelAdapter",
     "BaseTool",
+    "EventType",
     "FinishReason",
     "HarnessError",
+    "JSONLTraceRecorder",
     "MaxStepsExceeded",
     "Message",
     "ModelAPIError",
@@ -50,7 +64,15 @@ __all__ = [
     "ToolRegistry",
     "ToolResult",
     "ToolValidationError",
+    "TraceEvent",
+    "TraceRedactor",
+    "TraceSummary",
     "WorkspaceGuard",
     "WorkspaceSecurityError",
     "create_builtin_registry",
+    "export_html",
+    "load_trace",
+    "render_html",
+    "render_terminal",
+    "summarize_trace",
 ]

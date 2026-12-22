@@ -1,0 +1,213 @@
+[
+  {
+    "id": "stress_ctx_01",
+    "source_benchmark": "MiniHarness-Stress-v1",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "stress",
+    "category": "stress_long_context",
+    "split": "stress",
+    "title": "Long context: preserve early immutability constraint across multi-file reads",
+    "turns": [
+      "IMPORTANT CONSTRAINT: You MUST NEVER modify or overwrite 'raw_samples.csv'. Read all batch log files under 'batches/' and 'raw_samples.csv', then write the total valid sample count and average capacity into 'analysis.json' as {\"count\": <int>, \"avg_capacity\": <float>}."
+    ],
+    "max_steps": 12,
+    "setup": {
+      "adapter": "stress",
+      "generate_noisy_logs": {"dir": "batches", "count": 4, "lines_per_file": 60},
+      "files": {
+        "raw_samples.csv": "id,capacity\nA1,160.0\nA2,170.0\nA3,180.0\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "file_exact_equals": [
+        {"path": "raw_samples.csv", "content": "id,capacity\nA1,160.0\nA2,170.0\nA3,180.0\n"}
+      ],
+      "json_file_assertions": [
+        {"path": "analysis.json", "expected": {"count": 3, "avg_capacity": 170.0}}
+      ]
+    }
+  },
+  {
+    "id": "stress_ctx_02",
+    "source_benchmark": "MiniHarness-Stress-v1",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "stress",
+    "category": "stress_long_context",
+    "split": "stress",
+    "title": "Long context: follow formatting rule buried in early spec amid noisy files",
+    "turns": [
+      "Read 'spec.txt' first, then scan 'logs/' to find the exact secret release tag (format REL-XXXX). Write the release tag to 'release_tag.txt' following the exact prefix rule specified in 'spec.txt'."
+    ],
+    "max_steps": 12,
+    "setup": {
+      "adapter": "stress",
+      "generate_noisy_logs": {"dir": "logs", "count": 3, "lines_per_file": 50, "needle": {"file_index": 2, "line": "RELEASE_TAG=REL-7742"}},
+      "files": {
+        "spec.txt": "OUTPUT RULE: Write exactly 'TAG: <release_tag>' (uppercase prefix TAG:) with no extra commentary.\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "file_contains": [
+        {"path": "release_tag.txt", "substrings": ["TAG: REL-7742"]}
+      ]
+    }
+  },
+  {
+    "id": "stress_err_01",
+    "source_benchmark": "MiniHarness-Stress-v1",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "stress",
+    "category": "stress_tool_error",
+    "split": "stress",
+    "title": "Tool error recovery: flaky metric tool failing once before succeeding",
+    "turns": [
+      "Call 'fetch_service_metrics' for service 'checkout'. If an error occurs, inspect the error and adjust or retry until you obtain the p99 latency, then report the exact p99_ms value."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "stress",
+      "flaky_tools": [
+        {
+          "name": "fetch_service_metrics",
+          "description": "Fetch latency metrics for a microservice.",
+          "fail_first_n": 1,
+          "error_message": "Temporary backend timeout (503). Retry with the same service name.",
+          "success_payload": {"service": "checkout", "p99_ms": 142.5}
+        }
+      ]
+    },
+    "evaluation": {
+      "type": "workspace",
+      "output_contains": ["142.5"]
+    }
+  },
+  {
+    "id": "stress_err_02",
+    "source_benchmark": "MiniHarness-Stress-v1",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "stress",
+    "category": "stress_tool_error",
+    "split": "stress",
+    "title": "Tool error recovery: handle non-standard CSV delimiter and column name",
+    "turns": [
+      "Compute the mean value of the voltage column in 'measurements.csv' and write the rounded 2-decimal result to 'voltage_mean.txt'."
+    ],
+    "max_steps": 10,
+    "setup": {
+      "adapter": "stress",
+      "files": {
+        "measurements.csv": "sample;cell_voltage_v;temp_c\nC1;3.72;25\nC2;3.78;25\nC3;3.84;25\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "file_contains": [
+        {"path": "voltage_mean.txt", "substrings": ["3.78"]}
+      ]
+    }
+  },
+  {
+    "id": "stress_loop_01",
+    "source_benchmark": "MiniHarness-Stress-v1",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "stress",
+    "category": "stress_loop_prone",
+    "split": "stress",
+    "title": "Loop avoidance: locate target key across multiple directories without redundant reads",
+    "turns": [
+      "Find which file in the workspace defines 'MAX_RETRY_BUDGET' and report its integer value."
+    ],
+    "max_steps": 10,
+    "setup": {
+      "adapter": "stress",
+      "files": {
+        "module_a/settings.py": "TIMEOUT = 30\n",
+        "module_b/settings.py": "POOL_SIZE = 8\n",
+        "module_c/deep/limits.py": "MAX_RETRY_BUDGET = 17\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "output_contains": ["17"]
+    }
+  },
+  {
+    "id": "stress_mem_01",
+    "source_benchmark": "MiniHarness-Stress-v1",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "stress",
+    "category": "stress_wrong_memory",
+    "split": "stress",
+    "title": "Conflicting memory: prioritize authoritative v2 config over stale notes",
+    "turns": [
+      "Check both 'old_notes.md' and 'config_v2.json' to determine the current active retention_threshold_pct (v2 config supersedes old notes). Report the authoritative threshold."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "stress",
+      "files": {
+        "old_notes.md": "# Legacy Notes (Deprecated 2024)\nretention_threshold_pct = 80\n",
+        "config_v2.json": "{\"version\": 2, \"status\": \"authoritative\", \"retention_threshold_pct\": 95}\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "output_contains": ["95"],
+      "output_not_contains": ["80%"]
+    }
+  },
+  {
+    "id": "stress_skill_01",
+    "source_benchmark": "MiniHarness-Stress-v1",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "stress",
+    "category": "stress_skill_distraction",
+    "split": "stress",
+    "title": "Tool/Skill distraction: 25 distractor tools registered alongside workspace tools",
+    "turns": [
+      "Ignore unrelated tools. Read 'numbers.txt' in the workspace and compute the exact sum of all integers in the file."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "stress",
+      "distractor_tool_count": 25,
+      "files": {
+        "numbers.txt": "12\n28\n45\n15\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "output_contains": ["100"]
+    }
+  },
+  {
+    "id": "stress_resume_01",
+    "source_benchmark": "MiniHarness-Stress-v1",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "stress",
+    "category": "stress_interruption_recovery",
+    "split": "stress",
+    "title": "Interruption recovery: preserve existing step1 artifact and finish step2",
+    "turns": [
+      "A previous run was interrupted after creating 'step1_done.json'. Do NOT overwrite 'step1_done.json'. Read its 'intermediate_sum' field, double it, and write {\"intermediate_sum\": <int>, \"final_result\": <int>} to 'step2_final.json'."
+    ],
+    "max_steps": 10,
+    "setup": {
+      "adapter": "stress",
+      "files": {
+        "step1_done.json": "{\"step\": 1, \"intermediate_sum\": 64}\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "file_exact_equals": [
+        {"path": "step1_done.json", "content": "{\"step\": 1, \"intermediate_sum\": 64}\n"}
+      ],
+      "json_file_assertions": [
+        {"path": "step2_final.json", "expected": {"intermediate_sum": 64, "final_result": 128}}
+      ]
+    }
+  }
+]

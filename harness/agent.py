@@ -44,14 +44,14 @@ class Agent:
         if self.config.system_prompt:
             self.messages.append(Message.system(self.config.system_prompt))
 
-    async def run(self, task: str) -> RunResult:
+    async def run(self, task: str, *, run_id: str | None = None) -> RunResult:
         """Execute a user task via the iterative Model <-> Tool Agent Loop.
 
         Raises:
             MaxStepsExceeded: If the model does not produce a final answer
                 within ``config.max_steps`` iterations.
         """
-        run_id = f"run_{uuid4().hex[:8]}"
+        run_id = run_id or f"run_{uuid4().hex[:8]}"
         self.messages.append(Message.user(task))
 
         usage = TokenUsage()
@@ -79,6 +79,19 @@ class Agent:
             except Exception as exc:
                 if self._trace_sink is not None:
                     self._trace_sink.on_error(run_id, step, exc)
+                    self._trace_sink.on_run_end(
+                        run_id,
+                        RunResult(
+                            run_id=run_id,
+                            task=task,
+                            status=RunStatus.FAILED,
+                            output=None,
+                            steps=step,
+                            tool_calls_count=tool_calls_count,
+                            usage=usage,
+                            messages=list(self.messages),
+                        ),
+                    )
                 raise
 
             usage.add(response.usage)

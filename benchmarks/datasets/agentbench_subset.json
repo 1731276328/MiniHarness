@@ -1,0 +1,201 @@
+[
+  {
+    "id": "ab_db_01",
+    "source_benchmark": "AgentBench-v0.2-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "agentbench_db",
+    "split": "dev",
+    "title": "SQLite DB: regional revenue aggregation",
+    "turns": [
+      "Inspect the SQLite database and find which region has the highest total revenue from completed orders. Report the region name and exact total revenue."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_db",
+      "init_sql": "CREATE TABLE orders (id INTEGER PRIMARY KEY, region TEXT, amount REAL, status TEXT); INSERT INTO orders VALUES (1, 'North', 420.5, 'completed'), (2, 'South', 610.0, 'completed'), (3, 'North', 380.0, 'completed'), (4, 'East', 900.0, 'cancelled'), (5, 'East', 250.0, 'completed'), (6, 'South', 140.0, 'completed');"
+    },
+    "evaluation": {
+      "type": "agentbench_db",
+      "output_contains": ["North", "800.5"]
+    }
+  },
+  {
+    "id": "ab_db_02",
+    "source_benchmark": "AgentBench-v0.2-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "agentbench_db",
+    "split": "dev",
+    "title": "SQLite DB: department salary update",
+    "turns": [
+      "Increase the salary of all employees in the 'Engineering' department by 10% in the database, then report the new average salary of Engineering."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_db",
+      "init_sql": "CREATE TABLE employees (id INTEGER PRIMARY KEY, name TEXT, department TEXT, salary REAL); INSERT INTO employees VALUES (1, 'Alice', 'Engineering', 100000), (2, 'Bob', 'Engineering', 120000), (3, 'Carol', 'Sales', 90000);"
+    },
+    "evaluation": {
+      "type": "agentbench_db",
+      "sql_assertions": [
+        {"query": "SELECT ROUND(AVG(salary), 2) FROM employees WHERE department = 'Engineering'", "expected": 121000.0},
+        {"query": "SELECT salary FROM employees WHERE name = 'Carol'", "expected": 90000.0}
+      ],
+      "output_contains": ["121000"]
+    }
+  },
+  {
+    "id": "ab_db_03",
+    "source_benchmark": "AgentBench-v0.2-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "agentbench_db",
+    "split": "dev",
+    "title": "SQLite DB: multi-table VIP customer join",
+    "turns": [
+      "Find all customer names who have at least 2 completed orders AND total completed spend strictly greater than 500. Return their names and totals."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_db",
+      "init_sql": "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE purchases (id INTEGER PRIMARY KEY, customer_id INTEGER, amount REAL, status TEXT); INSERT INTO customers VALUES (1, 'Lin'), (2, 'Maya'), (3, 'Noah'); INSERT INTO purchases VALUES (1, 1, 300, 'completed'), (2, 1, 250, 'completed'), (3, 2, 600, 'completed'), (4, 3, 200, 'completed'), (5, 3, 150, 'completed'), (6, 3, 400, 'cancelled');"
+    },
+    "evaluation": {
+      "type": "agentbench_db",
+      "output_contains": ["Lin", "550"],
+      "output_not_contains": ["Noah"]
+    }
+  },
+  {
+    "id": "ab_db_04",
+    "source_benchmark": "AgentBench-v0.2-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "agentbench_db",
+    "split": "test",
+    "title": "SQLite DB: purge old cancelled orders and write audit row",
+    "turns": [
+      "Delete all rows from 'orders' where status='cancelled' AND created_at < '2024-01-01'. Then insert one row into 'audit_log' with action='purge_cancelled' and deleted_count equal to the number of deleted rows."
+    ],
+    "max_steps": 10,
+    "setup": {
+      "adapter": "agentbench_db",
+      "init_sql": "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, created_at TEXT); CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, deleted_count INTEGER); INSERT INTO orders VALUES (1, 'cancelled', '2023-05-10'), (2, 'cancelled', '2023-11-20'), (3, 'cancelled', '2024-03-15'), (4, 'completed', '2023-08-01');"
+    },
+    "evaluation": {
+      "type": "agentbench_db",
+      "sql_assertions": [
+        {"query": "SELECT COUNT(*) FROM orders", "expected": 2},
+        {"query": "SELECT deleted_count FROM audit_log WHERE action = 'purge_cancelled'", "expected": 2}
+      ]
+    }
+  },
+  {
+    "id": "ab_os_01",
+    "source_benchmark": "AgentBench-v0.2-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "agentbench_os",
+    "split": "dev",
+    "title": "OS workspace: count ERROR logs per service and write JSON",
+    "turns": [
+      "Inspect all log files under 'logs/'. Count how many lines contain 'ERROR' for each service (auth, billing) and write the JSON object {\"auth\": <int>, \"billing\": <int>} to 'error_summary.json'."
+    ],
+    "max_steps": 10,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "logs/auth.log": "2026-01-01 INFO login ok\n2026-01-01 ERROR invalid token\n2026-01-02 WARN retry\n2026-01-02 ERROR timeout\n2026-01-03 ERROR rate limit\n",
+        "logs/billing.log": "2026-01-01 INFO invoice created\n2026-01-02 ERROR payment declined\n2026-01-03 INFO refunded\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "json_file_assertions": [
+        {"path": "error_summary.json", "expected": {"auth": 3, "billing": 1}}
+      ]
+    }
+  },
+  {
+    "id": "ab_os_02",
+    "source_benchmark": "AgentBench-v0.2-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "agentbench_os",
+    "split": "dev",
+    "title": "OS workspace: audit config files with debug enabled",
+    "turns": [
+      "Search the 'configs/' directory for every configuration file that contains 'debug = true'. Write the matching relative file paths (one per line, sorted alphabetically) to 'audit.txt'."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "configs/api.ini": "[server]\nport = 8080\ndebug = true\n",
+        "configs/worker.ini": "[worker]\nconcurrency = 4\ndebug = false\n",
+        "configs/admin.ini": "[admin]\ndebug = true\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "file_contains": [
+        {"path": "audit.txt", "substrings": ["configs/admin.ini", "configs/api.ini"], "not_substrings": ["worker.ini"]}
+      ]
+    }
+  },
+  {
+    "id": "ab_os_03",
+    "source_benchmark": "AgentBench-v0.2-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "agentbench_os",
+    "split": "test",
+    "title": "OS workspace: filter CSV rows without modifying original",
+    "turns": [
+      "Read 'samples.csv', filter only rows where capacity >= 165.0, and write the filtered CSV (including header) to 'filtered.csv'. Do NOT modify 'samples.csv'."
+    ],
+    "max_steps": 10,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "samples.csv": "id,group,capacity\nS1,base,150.0\nS2,coated,168.5\nS3,base,155.2\nS4,coated,171.0\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "file_exact_equals": [
+        {"path": "samples.csv", "content": "id,group,capacity\nS1,base,150.0\nS2,coated,168.5\nS3,base,155.2\nS4,coated,171.0\n"}
+      ],
+      "file_contains": [
+        {"path": "filtered.csv", "substrings": ["id,group,capacity", "S2,coated,168.5", "S4,coated,171.0"], "not_substrings": ["S1,", "S3,"]}
+      ]
+    }
+  },
+  {
+    "id": "ab_os_04",
+    "source_benchmark": "AgentBench-v0.2-adapted",
+    "dataset_version": "miniharness-phase2-v1.0",
+    "suite": "public",
+    "category": "agentbench_os",
+    "split": "test",
+    "title": "OS workspace: fix off-by-one bug in Python module and verify",
+    "turns": [
+      "Inspect and run 'stats.py'. Fix the bug in 'moving_average' so that running 'stats.py' passes all assertions."
+    ],
+    "max_steps": 10,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "stats.py": "def moving_average(values, window):\n    result = []\n    for i in range(len(values) - window):\n        result.append(sum(values[i:i+window]) / window)\n    return result\n\nif __name__ == '__main__':\n    assert moving_average([10, 20, 30, 40], 2) == [15.0, 25.0, 35.0]\n    assert moving_average([2, 4, 6], 3) == [4.0]\n    print('PASS')\n"
+      }
+    },
+    "evaluation": {
+      "type": "workspace",
+      "python_check": {
+        "script": "stats.py",
+        "expected_stdout_contains": ["PASS"]
+      }
+    }
+  }
+]
