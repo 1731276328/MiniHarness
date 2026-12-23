@@ -19,3 +19,4 @@ desktop/src-tauri/gen/
 /.DS_Store
 /examples/.DS_Store
 /examples/sample_workspace/out/_test.docx
+/examples/sample_workspace/.DS_Store
