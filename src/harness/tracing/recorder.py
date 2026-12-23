@@ -169,6 +169,7 @@ class JSONLTraceRecorder:
                 result=self._redactor.redact_text(result.output) if result.output else None,
                 error=self._redactor.redact_text(result.error) if result.error else None,
                 duration_ms=result.duration_ms,
+                metadata=self._redactor.redact_value(result.metadata) if result.metadata else None,
             )
         )
 

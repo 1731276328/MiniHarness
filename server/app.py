@@ -11,7 +11,7 @@ from typing import AsyncIterator
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from server.routes import checkpoints, memory, projects, runs, settings, skills, workspace
+from server.routes import checkpoints, extensions, memory, projects, runs, settings, skills, workspace
 from server.session_manager import ModelFactory, SessionManager
 
 
@@ -61,7 +61,7 @@ def create_app(
         try:
             yield
         finally:
-            manager.close()
+            await manager.aclose()
 
     application = FastAPI(
         title="MiniHarness Desktop Server",
@@ -95,6 +95,7 @@ def create_app(
         }
 
     auth_dep = [Depends(_verify_token_factory(resolved_token))]
+    application.include_router(extensions.router, dependencies=auth_dep)
     application.include_router(projects.router, dependencies=auth_dep)
     application.include_router(runs.router, dependencies=auth_dep)
     application.include_router(workspace.router, dependencies=auth_dep)

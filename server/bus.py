@@ -242,6 +242,7 @@ class SSEQueueTraceSink:
                 result=self._redactor.redact_text(result.output) if result.output else None,
                 error=self._redactor.redact_text(result.error) if result.error else None,
                 duration_ms=result.duration_ms,
+                metadata=self._redactor.redact_value(result.metadata) if result.metadata else None,
             )
         )
         if self._on_after_tool_result is not None:
@@ -386,8 +387,9 @@ class InteractiveGate:
         """Build an async ``approval_handler`` compatible with ``ToolPermissionPolicy``."""
 
         async def _approval_handler(call: ToolCall) -> bool:
+            external = call.name.startswith("mcp__") or call.name in {"web_search", "web_fetch", "download_file"}
             allowed_set = self._workspace_allowed.get(workspace, set())
-            if call.name in allowed_set:
+            if not external and call.name in allowed_set:
                 return True
 
             loop = asyncio.get_running_loop()
@@ -403,7 +405,7 @@ class InteractiveGate:
                     "call_id": call.id,
                     "arguments": dict(call.arguments),
                     "workspace": workspace,
-                    "sandbox_backend": sandbox_backend,
+                    "sandbox_backend": "mcp" if call.name.startswith("mcp__") else "network" if external else sandbox_backend,
                 },
             )
             self._futures[request_id] = future
@@ -417,8 +419,9 @@ class InteractiveGate:
                 self._pending.pop(request_id, None)
 
             if decision == "allow_workspace":
-                self._workspace_allowed.setdefault(workspace, set()).add(call.name)
-                policy.approval_required_tools.discard(call.name)
+                if not external:
+                    self._workspace_allowed.setdefault(workspace, set()).add(call.name)
+                    policy.approval_required_tools.discard(call.name)
                 approved = True
             elif decision == "allow_once":
                 approved = True
