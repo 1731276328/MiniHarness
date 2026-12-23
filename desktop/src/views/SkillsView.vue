@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   ArrowUpRight,
   Code2,
+  BookOpen,
+  ChartNoAxesCombined,
+  Package,
   Pencil,
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-vue-next'
@@ -31,6 +33,27 @@ const mdTab = ref<'write' | 'preview'>('write')
 const submitting = ref(false)
 const formError = ref<string | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
+
+const filter = ref<'all' | 'enabled' | 'disabled'>('all')
+const filteredSkills = computed(() =>
+  store.skills.filter(item => filter.value === 'all' || item.enabled === (filter.value === 'enabled')),
+)
+const filterOptions = [
+  { value: 'all' as const, label: 'All' },
+  { value: 'enabled' as const, label: 'Enabled' },
+  { value: 'disabled' as const, label: 'Disabled' },
+]
+const skillVisual = (item: SkillListItem) => {
+  const text = `${item.metadata.name} ${item.metadata.domain}`.toLowerCase()
+  if (/code|coding|program|review/.test(text)) return { icon: Code2, tone: 'blue' }
+  if (/data|csv|visual|chart/.test(text)) return { icon: ChartNoAxesCombined, tone: 'teal' }
+  if (/research|summary/.test(text)) return { icon: BookOpen, tone: 'purple' }
+  return { icon: Package, tone: 'blue' }
+}
+function skillTitle(name: string): string {
+  return name.replace(/[-_]+/g, ' ').replace(/\b(csv|api|sql|mcp|cli)\b/gi, w => w.toUpperCase()).replace(/\b\w/g, c => c.toUpperCase())
+}
+
 
 const DEFAULT_MD_TEMPLATE = `# Workflow
 
@@ -67,6 +90,7 @@ watch(
 onMounted(() => {
   store.fetchSkills()
 })
+onUnmounted(() => { if (timer) clearTimeout(timer) })
 
 const selectableTools = () =>
   app.settings?.available_tools ?? [
@@ -227,132 +251,88 @@ async function submitSkill(): Promise<void> {
 </script>
 
 <template>
-  <div class="h-full flex flex-col overflow-hidden">
-    <!-- Controls Header -->
-    <div class="px-6 py-4 hairline-b flex flex-wrap items-center justify-between gap-3 shrink-0">
-      <div class="relative flex-1 max-w-[340px]">
-        <Search
-          class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-tertiary)]"
-        />
-        <input
-          v-model="store.searchQuery"
-          type="text"
-          placeholder="Search Tier-1 skill metadata…"
-          class="w-full h-8 rounded-[8px] bg-[var(--bg-card)] pl-8 pr-3 text-[12.5px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/35"
-        />
+  <div class="mh-library-view h-full flex flex-col overflow-hidden">
+    <div class="mh-library-controls px-6 pt-6 pb-4 shrink-0">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h2 class="text-[24px] leading-tight font-semibold tracking-[-0.025em]">Skill library</h2>
+        </div>
+        <div class="flex items-center gap-2">
+          <UiButton variant="ghost" size="icon" title="Refresh skill library" @click="store.refreshCatalog()">
+            <RefreshCw class="h-4 w-4" :class="store.loading ? 'animate-spin' : ''" />
+          </UiButton>
+          <UiButton variant="secondary" size="sm" title="Open skill directory" @click="store.skillsDir && revealInFinder(store.skillsDir)">
+            Open folder <ArrowUpRight class="h-3.5 w-3.5" />
+          </UiButton>
+          <UiButton variant="primary" size="md" @click="openCreate">
+            <Plus class="h-4 w-4" /> Add skill
+          </UiButton>
+        </div>
       </div>
-
-      <div class="flex items-center gap-2">
-        <UiButton variant="secondary" size="sm" @click="store.refreshCatalog()">
-          <RefreshCw class="h-3.5 w-3.5" :class="store.loading ? 'animate-spin' : ''" />
-          Refresh
-        </UiButton>
-        <UiButton
-          variant="secondary"
-          size="sm"
-          @click="store.skillsDir && revealInFinder(store.skillsDir)"
-        >
-          Open in Finder
-          <ArrowUpRight class="h-3.5 w-3.5" />
-        </UiButton>
-        <UiButton variant="primary" size="sm" @click="openCreate">
-          <Plus class="h-3.5 w-3.5" />
-          Add Skill
-        </UiButton>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-1 rounded-[8px] bg-[var(--bg-subtle)] p-1">
+          <button v-for="option in filterOptions" :key="option.value" type="button"
+            :aria-pressed="filter === option.value"
+            class="rounded-[6px] px-3 py-1.5 text-[12px] font-medium transition-colors cursor-pointer"
+            :class="filter === option.value ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'"
+            @click="filter = option.value">{{ option.label }}</button>
+        </div>
+        <div class="relative flex-1 max-w-[300px] min-w-[150px]">
+          <Search class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-tertiary)]" />
+          <input v-model="store.searchQuery" type="text" placeholder="Search skills…"
+            class="w-full h-9 rounded-[8px] bg-[var(--bg-card)] pl-8 pr-3 text-[13px] hairline-all outline-none focus:ring-2 focus:ring-[var(--accent-blue)]/20" />
+        </div>
       </div>
     </div>
 
-    <!-- Tier-1 Skill Cards Grid -->
-    <div class="flex-1 overflow-y-auto px-6 py-5 space-y-3">
-      <div
-        v-if="store.error"
-        class="rounded-[10px] px-3.5 py-2.5 text-[12px]"
-        style="background-color: var(--accent-red-soft); color: var(--accent-red)"
-      >
-        {{ store.error }}
-      </div>
-
-      <div
-        v-if="!store.loading && store.skills.length === 0"
-        class="py-16 text-center space-y-2"
-      >
-        <Sparkles class="mx-auto h-8 w-8 text-[var(--text-tertiary)]" />
+    <div class="flex-1 overflow-y-auto px-6 pb-6">
+      <div v-if="store.error" class="rounded-[8px] px-3.5 py-2.5 text-[12px] mb-3" style="background-color: var(--accent-red-soft); color: var(--accent-red)">{{ store.error }}</div>
+      <div v-if="!store.loading && filteredSkills.length === 0" class="py-16 text-center space-y-2">
+        <Package class="mx-auto h-7 w-7 text-[var(--text-tertiary)]" />
         <p class="text-[13px] font-medium text-[var(--text-secondary)]">No skills found</p>
-        <p class="text-[12px] text-[var(--text-tertiary)] font-mono-code">
-          {{ store.skillsDir }}
-        </p>
       </div>
-
-      <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div
-          v-for="item in store.skills"
-          :key="item.metadata.name"
-          class="group rounded-[10px] bg-[var(--bg-card)] p-4 hairline-all transition-all cursor-pointer space-y-2.5"
-          :class="[
-            store.selectedSkillName === item.metadata.name
-              ? 'ring-2 ring-[var(--accent-purple)]/45'
-              : 'hover:bg-[var(--bg-card-hover)]',
-            !item.enabled ? 'opacity-60' : '',
-          ]"
-          style="box-shadow: var(--shadow-card)"
-          @click="store.selectSkill(item.metadata.name)"
-        >
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="font-mono-code text-[13px] font-semibold truncate">
-                  {{ item.metadata.name }}
-                </span>
-                <UiBadge tone="purple">{{ item.metadata.domain }}</UiBadge>
-                <UiBadge v-if="item.score !== null" tone="green" shape="pill">
-                  <span class="tabular-nums">{{ item.score.toFixed(2) }}</span>
-                </UiBadge>
+      <div v-else>
+        <div class="mb-3 flex items-center justify-between gap-2">
+          <h3 class="text-[13px] font-medium text-[var(--text-secondary)]">Installed skills</h3>
+          <span class="text-[12px] tabular-nums text-[var(--text-tertiary)]">{{ filteredSkills.length }}</span>
+        </div>
+        <div class="mh-skill-grid">
+          <div v-for="item in filteredSkills" :key="item.metadata.name"
+            class="mh-skill-card group flex flex-col gap-3 p-4 cursor-pointer"
+            :class="{ 'is-selected': store.selectedSkillName === item.metadata.name }"
+            @click="store.selectSkill(item.metadata.name)">
+            <div class="flex items-center gap-3">
+              <div class="h-10 w-10 shrink-0 rounded-[10px] grid place-items-center"
+                :style="{ background: `var(--accent-${skillVisual(item).tone}-soft)`, color: `var(--accent-${skillVisual(item).tone})` }">
+                <component :is="skillVisual(item).icon" class="h-5 w-5" :stroke-width="1.8" />
+              </div>
+              <div class="min-w-0 flex-1">
+                <button type="button" class="block w-full text-left text-[14px] font-semibold truncate cursor-pointer hover:underline"
+                  :title="item.metadata.name" @click.stop="store.selectSkill(item.metadata.name)">{{ skillTitle(item.metadata.name) }}</button>
+                <div class="text-[11.5px] truncate text-[var(--text-tertiary)]">{{ item.metadata.domain }} · Skill</div>
+              </div>
+              <div class="shrink-0" @click.stop>
+                <UiSwitch :model-value="item.enabled" @update:model-value="store.toggleSkill(item.metadata.name, $event)" />
+              </div>
+            </div>
+            <p class="m-0 min-h-[38px] text-[12.5px] leading-relaxed text-[var(--text-secondary)] line-clamp-2" :title="item.metadata.description">{{ item.metadata.description }}</p>
+            <div v-if="item.metadata.required_tools.length" class="flex flex-wrap gap-1">
+              <UiBadge v-for="t in item.metadata.required_tools" :key="t" tone="teal"><span class="font-mono-code">{{ t }}</span></UiBadge>
+            </div>
+            <div class="mt-auto flex items-center justify-between gap-2 pt-2 hairline-t">
+              <div class="flex items-center flex-wrap gap-1.5 text-[11px] text-[var(--text-tertiary)] min-w-0">
+                <span class="h-1.5 w-1.5 rounded-full shrink-0" :class="item.enabled ? 'bg-[var(--accent-green)]' : 'bg-[var(--text-tertiary)]'" />
+                <span>{{ item.enabled ? 'Enabled' : 'Disabled' }}</span>
+                <span>·</span>
+                <span>{{ item.metadata.scripts.length }} {{ item.metadata.scripts.length === 1 ? 'script' : 'scripts' }}</span>
+                <span v-if="item.score !== null">· {{ item.score.toFixed(2) }}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0" @click.stop>
+                <button type="button" class="h-7 w-7 grid place-items-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer" title="Edit SKILL.md" @click="openEdit(item, $event)"><Pencil class="h-3.5 w-3.5" /></button>
+                <button type="button" class="h-7 w-7 grid place-items-center rounded-[6px] text-[var(--text-tertiary)] hover:bg-[var(--accent-red-soft)] hover:text-[var(--accent-red)] cursor-pointer" title="Delete skill" @click="handleDelete(item, $event)"><Trash2 class="h-3.5 w-3.5" /></button>
               </div>
             </div>
 
-            <div class="flex items-center gap-1.5 shrink-0" @click.stop>
-              <button
-                type="button"
-                class="opacity-0 group-hover:opacity-100 h-6 w-6 rounded-[6px] inline-flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-opacity cursor-pointer"
-                title="Edit SKILL.md"
-                @click="openEdit(item, $event)"
-              >
-                <Pencil class="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                class="opacity-0 group-hover:opacity-100 h-6 w-6 rounded-[6px] inline-flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--accent-red-soft)] hover:text-[var(--accent-red)] transition-opacity cursor-pointer"
-                title="Delete skill"
-                @click="handleDelete(item, $event)"
-              >
-                <Trash2 class="h-3.5 w-3.5" />
-              </button>
-              <UiSwitch
-                :model-value="item.enabled"
-                @update:model-value="store.toggleSkill(item.metadata.name, $event)"
-              />
-            </div>
-          </div>
-
-          <p class="m-0 text-[12.5px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
-            {{ item.metadata.description }}
-          </p>
-
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div class="flex flex-wrap items-center gap-1">
-              <UiBadge
-                v-for="t in item.metadata.required_tools"
-                :key="t"
-                tone="teal"
-              >
-                <span class="font-mono-code">{{ t }}</span>
-              </UiBadge>
-            </div>
-            <span class="inline-flex items-center gap-1 text-[11px] text-[var(--text-tertiary)] tabular-nums">
-              <Code2 class="h-3 w-3" />
-              {{ item.metadata.scripts.length }}
-              {{ item.metadata.scripts.length === 1 ? 'script' : 'scripts' }}
-            </span>
           </div>
         </div>
       </div>

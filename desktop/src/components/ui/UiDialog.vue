@@ -34,7 +34,7 @@ const emit = defineEmits<{
   <DialogRoot :open="open" @update:open="(v) => dismissible && emit('update:open', v)">
     <DialogPortal>
       <DialogOverlay
-        class="fixed inset-0 z-50 bg-black/28 backdrop-blur-[3px] transition-opacity"
+        class="fixed inset-0 z-50 bg-black/40 backdrop-blur-[6px] transition-opacity"
       />
       <DialogContent
         :class="
@@ -50,7 +50,7 @@ const emit = defineEmits<{
           :initial="{ opacity: 0, scale: 0.96, y: 8 }"
           :animate="{ opacity: 1, scale: 1, y: 0 }"
           :transition="APPLE_SPRING"
-          class="overflow-hidden rounded-[12px] bg-[var(--bg-card)] text-[var(--text-primary)]"
+          class="mh-dialog overflow-hidden text-[var(--text-primary)]"
           style="box-shadow: var(--shadow-sheet)"
         >
           <div class="hairline-b px-5 py-3.5">

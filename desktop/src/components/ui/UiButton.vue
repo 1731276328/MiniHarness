@@ -8,7 +8,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         primary:
-          'bg-[var(--accent-blue)] text-white hover:brightness-105 active:brightness-95 shadow-xs',
+          'mh-primary text-white hover:brightness-105 active:brightness-95',
         secondary:
           'bg-[var(--bg-card)] text-[var(--text-primary)] hairline-all hover:bg-[var(--bg-card-hover)] shadow-2xs',
         subtle:
@@ -16,7 +16,7 @@ const buttonVariants = cva(
         ghost:
           'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]',
         destructive:
-          'bg-[var(--accent-red)] text-white hover:brightness-105 active:brightness-95',
+          'mh-danger text-white hover:brightness-105 active:brightness-95',
         destructiveSoft:
           'bg-[var(--accent-red-soft)] text-[var(--accent-red)] hover:brightness-95',
       },

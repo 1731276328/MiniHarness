@@ -18,7 +18,7 @@ const emit = defineEmits<{
 
 <template>
   <div
-    class="inline-flex items-center rounded-[8px] bg-[var(--bg-subtle)] p-[2px]"
+    class="mh-segmented inline-flex items-center rounded-[10px] bg-[var(--bg-subtle)] p-[3px]"
     :class="fullWidth ? 'w-full' : ''"
     role="tablist"
   >

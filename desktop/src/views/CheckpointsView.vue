@@ -35,9 +35,9 @@ async function handleResume(runId: string, ev: Event): Promise<void> {
 </script>
 
 <template>
-  <div class="h-full flex flex-col overflow-hidden">
+  <div class="mh-library-view h-full flex flex-col overflow-hidden">
     <!-- Controls Header -->
-    <div class="px-6 py-4 hairline-b flex items-center justify-between gap-3 shrink-0">
+    <div class="mh-library-controls px-6 py-4 hairline-b flex items-center justify-between gap-3 shrink-0">
       <div>
         <div class="text-[13px] font-semibold">Checkpoints & WAL Recovery Center</div>
         <div class="text-[11.5px] text-[var(--text-secondary)]">

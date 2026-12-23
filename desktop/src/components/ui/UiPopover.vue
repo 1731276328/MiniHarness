@@ -36,7 +36,7 @@ const emit = defineEmits<{
         :side-offset="sideOffset"
         :class="
           cn(
-            'z-50 glass-surface rounded-[12px] p-3 text-[var(--text-primary)] outline-none',
+            'z-50 glass-surface rounded-[14px] hairline-all p-3 text-[var(--text-primary)] outline-none',
             contentClass,
           )
         "
