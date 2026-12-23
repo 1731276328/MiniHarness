@@ -18,3 +18,4 @@ desktop/src-tauri/gen/
 /desktop/src-tauri/Cargo.lock
 /.DS_Store
 /examples/.DS_Store
+/examples/sample_workspace/out/_test.docx
