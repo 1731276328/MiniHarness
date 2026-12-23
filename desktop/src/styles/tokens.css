@@ -390,7 +390,18 @@ body,
   transition: border-color .18s, box-shadow .18s;
 }
 .mh-composer:focus-within { border-color: color-mix(in srgb, var(--accent-blue) 48%, var(--border-strong)); box-shadow: var(--shadow-composer), 0 0 0 2px var(--accent-blue-soft); }
-.mh-composer textarea { min-height: 48px; font-size: 14px; padding: 4px 5px 0; }
+.mh-composer textarea {
+  min-height: 48px;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 14px;
+  padding: 4px 5px 0;
+}
+/* Native sizing avoids JS height writes and layout reads during IME input.
+   Older WKWebView versions keep a stable, scrollable textarea instead. */
+@supports (field-sizing: content) {
+  .mh-composer textarea { field-sizing: content; }
+}
 .mh-workspace.is-empty .mh-composer textarea { min-height: 80px; }
 .mh-composer .mh-composer-tool { min-height: 30px; }
 .mh-composer .mh-send { width: 34px; height: 34px; border-radius: 9px; background: var(--send) !important; }

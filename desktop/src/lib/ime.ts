@@ -2,23 +2,35 @@
 const composing = new WeakSet<EventTarget>()
 const lastCompositionEnd = new WeakMap<EventTarget, number>()
 
+export function beginImeComposition(target: EventTarget | null): void {
+  if (!target) return
+  composing.add(target)
+  lastCompositionEnd.delete(target)
+}
+
+export function finishImeComposition(target: EventTarget | null, timeStamp: number): void {
+  if (!target) return
+  composing.delete(target)
+  lastCompositionEnd.set(target, timeStamp)
+}
+
+export function clearImeComposition(target: EventTarget | null): void {
+  if (!target) return
+  composing.delete(target)
+  lastCompositionEnd.delete(target)
+}
+
 export function trackImeComposition(root: Document): () => void {
   function start(event: Event): void {
-    if (!event.target) return
-    composing.add(event.target)
-    lastCompositionEnd.delete(event.target)
+    beginImeComposition(event.target)
   }
 
   function end(event: Event): void {
-    if (!event.target) return
-    composing.delete(event.target)
-    lastCompositionEnd.set(event.target, event.timeStamp)
+    finishImeComposition(event.target, event.timeStamp)
   }
 
   function clear(event: Event): void {
-    if (!event.target) return
-    composing.delete(event.target)
-    lastCompositionEnd.delete(event.target)
+    clearImeComposition(event.target)
   }
 
   function release(event: KeyboardEvent): void {

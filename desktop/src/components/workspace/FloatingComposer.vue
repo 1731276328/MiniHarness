@@ -28,10 +28,6 @@ const composerInput = createComposerInput({
   element: () => textareaRef.value,
   readDraft: () => session.draftPrompt,
   writeDraft: (value) => { session.draftPrompt = value },
-  resize: (element) => {
-    element.style.height = 'auto'
-    element.style.height = `${Math.min(element.scrollHeight, 180)}px`
-  },
 })
 
 onMounted(composerInput.syncExternalDraft)
@@ -102,6 +98,7 @@ function handleMaxTokensInput(ev: Event): void {
         "
         class="w-full resize-none bg-transparent text-[13px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] outline-none disabled:opacity-60"
         @keydown="handleKeydown"
+        @beforeinput="composerInput.onBeforeInput"
         @input="composerInput.onInput"
         @compositionstart="composerInput.onCompositionStart"
         @compositionend="composerInput.onCompositionEnd"
