@@ -1,245 +1,225 @@
-# MiniHarness
+<div align="center">
+  <img src="desktop/src-tauri/icons/128x128.png" alt="MiniHarness logo" width="80" />
+  <h1>MiniHarness</h1>
+  <p><strong>A transparent Agent runtime and desktop experimentation lab.</strong></p>
+  <p>Build, observe, control, and evaluate tool-using LLM agents — without an Agent framework.</p>
+  <p>Python 3.12+ · Pydantic · FastAPI · Vue 3 · Tauri 2 · SQLite / FTS5</p>
+  <p><a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#architecture">Architecture</a> · <a href="docs/EXPERIMENTS.md">Experiments</a> · <a href="LICENSE">MIT License</a></p>
+</div>
 
-<p align="left">
-  <a href="README.md"><img alt="English" src="https://img.shields.io/badge/Language-English-2563eb?style=for-the-badge"></a>
-  <a href="README.zh-CN.md"><img alt="简体中文" src="https://img.shields.io/badge/切换语言-简体中文-16a34a?style=for-the-badge"></a>
-</p>
+![MiniHarness execution trajectory and Trace inspector](docs/screenshots/trace.jpg)
 
-A lightweight, framework-free general-purpose **Agent Runtime & Experimentation Platform** built in Python 3.12+.
+*Real execution of a sample workspace task in the running local desktop development UI: model responses, tool calls, sandbox status, token usage, timings, and the selected tool's arguments and output. The sidebar is filtered to sample conversations.*
 
-MiniHarness implements the full Agent control plane from scratch—without LangChain, LangGraph, AutoGen, CrewAI, or AgentScope—and cleanly separates **core runtime library code** (`src/harness/`), **benchmarks & experiments** (`experiments/`), and **automated test suites** (`tests/`).
+## Why MiniHarness?
 
----
+An LLM is not an Agent by itself. The harness is the runtime surrounding the model: it decides how messages are assembled, exposes tools, executes and validates actions, manages context and memory, handles failures, and records what happened.
 
-## Project Architecture & Directory Layout
+MiniHarness implements these mechanisms directly in Python, rather than relying on LangChain, LangGraph, AutoGen, CrewAI, or AgentScope. The goal is not simply to provide a chat application, but to make the execution layer inspectable and its design choices measurable.
 
-`src/harness/` has **zero reverse dependencies** on `experiments/` or `tests/`.
+- **Runtime:** a modular, iterative Agent loop with explicit model, tool, context, memory, and recovery interfaces.
+- **Desktop lab:** a local workspace for conversations and projects, with streaming run events, execution inspection, and extension management.
+- **Experiments:** repeatable benchmarks and ablations that compare a minimal Agent loop against the full Harness using the same model and tasks.
+
+## Desktop experience
+
+### Workspace
+
+![MiniHarness task composer and workspace navigation](docs/screenshots/workspace.jpg)
+
+Create independent conversations or organize them under project folders; choose a workspace, model, and Harness configuration directly from the composer. Inspect cumulative retained-conversation token usage, pin important constraints, and continue existing conversations.
+
+### Extensions
+
+![MiniHarness extension discovery and installation interface](docs/screenshots/extensions.jpg)
+
+Discover and configure MCP servers, install a reviewed `SKILL.md` from a URL, or import an MCP JSON configuration. Connections and installed Skills are managed locally; selecting a catalog entry does not automatically install or authorize it.
+
+### Controlled web access
+
+![MiniHarness network permissions and provider selection](docs/screenshots/network.jpg)
+
+Select disabled, per-call approval, or public-web-read access. Configure DeepSeek / Brave search, local HTTP / DeepSeek fetch, request limits, and timeouts. Downloads still require approval. Shell and Python sandbox permissions remain separate. Provider availability depends on configuration and credentials; the built-in web tools are disabled by default.
+
+See the [extension guide](docs/EXTENSIONS.md) for configuration, credentials, and limitations.
+
+## Core capabilities
+
+| Component | What MiniHarness implements |
+| --- | --- |
+| **Agent loop & model adapter** | Pydantic message and tool-call schemas, asynchronous OpenAI-compatible HTTP integration, on-demand tool calling, finish-reason handling, and provider-reported cached-token accounting. |
+| **Tool execution** | Seven core tools: `list_files`, `read_file`, `write_file`, `search_files`, `run_python`, `run_shell`, `calculate`. Workspace path validation, structured tool errors, and isolated execution via Docker or macOS Seatbelt. |
+| **Context engineering** | Partitioned token budgets, non-destructive history archiving, sliding-window, summarization, structured and selective-retrieval compaction; pinned constraints and prompt-cache analysis. |
+| **Long-term memory** | SQLite + FTS5, bilingual retrieval, five retrieval strategies, memory write admission, conflict resolution, and immutable entries. |
+| **Skills & MCP** | Three-level progressive Skill loading and five routing strategies; dynamic registration of authorized stdio / Streamable HTTP MCP tools. |
+| **Reliability** | Error classification, backoff and adaptive pacing, token/cost limits, permission gates, progress-aware loop detection, checkpointing, and an idempotency journal with guarded recovery. |
+| **Observability** | Structured JSONL Trace with redaction; model requests, responses, tool arguments/results, timings, usage, and terminal/HTML viewers; desktop Run Inspector and SSE run events. |
+| **Evaluation** | V0–V4 profiles, adapted public tasks, stress tests, subsystem benchmarks, and a controlled on-demand-tool-use prompt experiment. |
+
+## Architecture
+
+```mermaid
+flowchart TD
+    UI[Vue / Tauri desktop] --> API[FastAPI local sidecar]
+    CLI[Python CLI] --> LOOP[Agent loop]
+    API --> LOOP
+    LOOP <--> LLM[OpenAI-compatible model adapter]
+    LOOP --> CTX[Context budget and compaction]
+    LOOP --> MEM[Memory and Skill routing]
+    LOOP --> TOOLS[Tool registry and permission gate]
+    TOOLS --> WS[Workspace tools / sandbox]
+    TOOLS --> WEB[Controlled network gateway]
+    TOOLS --> MCP[Authorized MCP servers]
+    LOOP --> OBS[Trace and checkpoint journal]
+    OBS --> API
+    BENCH[Experiments / V0-V4] --> LOOP
+```
+
+The core library has no reverse dependency on the desktop server, experiments, or tests. The GUI, CLI, and benchmark runners consume the same runtime.
 
 ```text
 MiniHarness/
-├── src/
-│   └── harness/                    # Pure Agent Harness runtime library (zero experiment/test code)
-│       ├── agent.py                # Iterative Agent Loop with pluggable hooks & crash resume()
-│       ├── config.py               # Typed ModelConfig, SandboxConfig, AgentConfig
-│       ├── messages.py             # Unified Message, ToolCall, TokenUsage, FinishReason, ModelResponse
-│       ├── state.py                # RunStatus, RunResult, checkpointable AgentState
-│       ├── exceptions.py           # Fine-grained model, tool, security & reliability exceptions
-│       ├── interfaces.py           # Structural typing.Protocol contracts for all pluggable modules
-│       ├── models/                 # BaseModelAdapter + httpx OpenAICompatibleAdapter
-│       ├── tools/                  # ToolRegistry, ToolExecutor, WorkspaceGuard, Sandbox & 7 built-in tools
-│       ├── tracing/                # Structured JSONLTraceRecorder, TraceRedactor, Terminal & HTML viewers
-│       ├── context/                # ContextBudget, 4 non-destructive compactors, HistoryArchive, Prompt Cache
-│       ├── memory/                 # SQLite + FTS5 bilingual memory store, write gate, conflict resolution, 5 retrievers
-│       ├── skills/                 # Progressive 3-tier SKILL.md loader & 5-strategy SkillRegistry
-│       └── runtime/                # Error recovery/backoff, permissions, budget guard, loop detector, WAL checkpoints
-├── skills/                         # Built-in runtime Skills (csv-analysis, code-review, research-summary, data-visualization)
-├── experiments/                    # Completely isolated evaluation, benchmarks, configs & runners
-│   ├── benchmarks/                 # Adapters (BFCL/AgentBench/Stress), datasets, evaluator, 10-metric calculator, V0-V4 profiles
-│   ├── runners/                    # Standalone experiment CLIs (context, memory, skill 100K scale, reliability, matrix)
-│   ├── configs/                    # Declarative progression & ablation experiment configs (JSON)
-│   ├── notes/                      # Structured Trace failure investigation template
-│   └── results/                    # Runtime experiment outputs & JSONL traces (gitignored)
-├── tests/
-│   ├── unit/                       # 36 unit tests covering every src/harness module
-│   └── integration/                # 12 end-to-end Agent Loop, benchmark & experiment pipeline tests
-├── examples/sample_workspace/      # Sample CSV dataset & buggy Python script for CLI demos
-├── docs/architecture.md            # Bilingual (ZH/EN) architecture & interface specification
-├── main.py                         # Lightweight CLI entry point
-└── pyproject.toml
+├── src/harness/          # Agent loop, models, tools, context, memory, skills
+│   ├── runtime/          # Budgets, permissions, recovery, checkpoints
+│   ├── tracing/          # JSONL recording and viewers
+│   ├── network/          # Public web gateway and providers
+│   └── mcp/              # MCP client and tool integration
+├── server/               # FastAPI sidecar, session and extension management
+├── desktop/              # Vue 3 / TypeScript frontend and Tauri shell
+├── skills/               # Built-in and installed SKILL.md directories
+├── experiments/          # Datasets, adapters, profiles and experiment runners
+├── tests/                # Runtime, server and extension tests
+├── examples/             # Sample workspaces
+├── docs/                 # Architecture, extension guide, results, screenshots
+└── main.py               # CLI entry point
 ```
 
-### Core Capabilities
+## Quick start
 
-| Layer | Implementation Highlights |
+### 1. Python environment and model configuration
+
+Use Python 3.12 or newer. The desktop development build additionally needs Node.js (20.19+ or 22.12+ recommended), npm, and the Rust/Tauri platform prerequisites. macOS is the current desktop development environment.
+
+```bash
+# From the repository root
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev,desktop,mcp]'
+test -f .env || cp .env.example .env
+```
+
+Edit `.env` with your provider's API key, base URL, and model name:
+
+```dotenv
+MINIHARNESS_API_KEY=your-api-key-here
+MINIHARNESS_BASE_URL=https://api.deepseek.com/v1
+MINIHARNESS_MODEL=deepseek-chat
+```
+
+Use a model identifier supported by your endpoint. OpenAI-compatible model endpoints can be configured without changing the runtime. The desktop also supports model configuration in **Settings**. Never commit `.env`.
+
+### 2. Run the desktop client
+
+```bash
+# From the repository root, with the Python environment activated
+export MINIHARNESS_PYTHON="$(command -v python)"
+cd desktop
+npm ci
+npm run tauri dev
+```
+
+Tauri starts the local Python sidecar and the frontend. To develop in a browser instead, start both processes from the repository root in separate terminals:
+
+```bash
+# Terminal 1 (Python environment activated)
+python -m uvicorn server.app:app --host 127.0.0.1 --port 8765
+```
+
+```bash
+# Terminal 2
+cd desktop
+npm ci
+npm run dev
+```
+
+Open `http://localhost:1420`. Keep the development API bound to loopback; the browser preview is not intended for remote deployment.
+
+### 3. Run the CLI
+
+```bash
+python main.py --workspace examples/sample_workspace \
+  --reliable --checkpoint-db experiments/results/checkpoints.db \
+  --max-run-tokens 20000 --context-strategy structured \
+  --memory-db experiments/results/memory.db --skills-dir skills \
+  --trace-dir experiments/results/demo --show-trace \
+  "Inspect data.csv without modifying it and summarize its key statistics."
+```
+
+Resume an interrupted run and inspect a recorded Trace:
+
+```bash
+python main.py --workspace examples/sample_workspace \
+  --reliable --checkpoint-db experiments/results/checkpoints.db --resume RUN_ID
+
+miniharness-trace experiments/results/demo/RUN_ID.jsonl --verbose --html trace.html
+```
+
+Replace `RUN_ID` with the actual run ID. Running shell/Python tools requires a supported isolation backend (macOS Seatbelt or Docker). Automatic sandbox selection does not silently fall back to unisolated execution.
+
+## Local data and persistence
+
+Desktop sessions are persisted by the Python sidecar in **`~/.miniharness/`** by default, not inside the repository. Override the location with `MINIHARNESS_DESKTOP_DATA_DIR` before starting the client or server.
+
+| File / folder | Contents |
 | --- | --- |
-| **Model & Protocol** | Pydantic-typed `Message` / `ToolCall` / `ModelResponse`; async `httpx` `OpenAICompatibleAdapter` with provider cache-token extraction (`cached_tokens` / `prompt_cache_hit_tokens`). |
-| **Sandboxed Tools** | 7 built-in tools (`list_files`, `read_file`, `write_file`, `search_files`, `run_python`, `run_shell`, `calculate`) with `WorkspaceGuard` traversal/symlink jail, safe AST math evaluation, structured non-zero/timeout/sandbox-denial `ToolResult`, and tiered execution backends: `STRONG_CONTAINER` (hardened Docker: `--read-only`, `--cap-drop ALL`, `--network none`), `OS_SANDBOX` (macOS Seatbelt: no network, workspace-only writes, default-deny home/tmp reads, POSIX rlimits), and opt-in `UNISOLATED_LOCAL` (`allow_unsafe_fallback=True` required; `AUTO` never silently downgrades). |
-| **Observability** | Crash-safe `JSONLTraceRecorder`, regex + key-based `TraceRedactor` (secrets & PII), terminal timeline viewer, and zero-dependency local HTML viewer. |
-| **Context Engineering** | Partitioned `ContextBudget`, 4 non-destructive compaction strategies (`sliding_window`, `summarization`, `structured`, `selective_retrieval`), `HistoryArchive` + `retrieve_history`, non-compressible constraint pinning, and Prompt Cache prefix stability analysis. |
-| **Memory & Skills** | Built-in SQLite + FTS5 bilingual long-term memory (write policy, conflict resolution, immutability, 5 retrieval strategies) + 3-tier progressive `SKILL.md` loading with 5 routing strategies scaling to 100,000 skills. |
-| **Execution Reliability** | 8-class error recovery (exponential backoff + 429 adaptive pacing), explicit `finish_reason` state handling (`stop`, `tool_calls`, `length`, `content_filter`, `unknown`), pre-request token/cost estimation + dynamic `max_tokens` capping + post-response budget enforcement, tool permission approval, progress-aware 4-case loop detector, and SQLite step checkpointing + WAL idempotency journal for `Agent.resume()`. |
+| `memory.db` | Long-term memory entries and SQLite FTS5 search index. |
+| `checkpoints.db` | Serialized Agent state, conversation messages, step checkpoints, and action journal for guarded resume. |
+| `runs_meta.json` | Conversation/run catalog: titles, task summaries, latest output, status, usage, workspace and project associations. |
+| `traces/` | Per-run JSONL execution traces, including model requests/responses and tool outputs. |
+| `projects.json` | Project definitions and workspace locations. |
+| `desktop_settings.json` | Desktop settings, model connection configuration, and API key if saved. |
+| `extensions.json` | Desktop network policy and MCP server configuration. |
 
----
+Skills are stored separately in the repository's `skills/` directory by default. User-created output files remain in the selected workspace. The CLI uses the explicitly provided `--memory-db`, `--checkpoint-db`, `--trace-dir`, and `--skills-dir` paths; it does not automatically share the desktop databases.
 
-## Setup & Quick Start
+To migrate or back up a desktop installation, stop both the client and sidecar, then copy the entire data directory (including any SQLite `-wal` / `-shm` files present), the Skills directory, and any user workspaces you need. **Do not publish or commit the local data directory:** model settings store credentials locally, and traces and databases may contain private conversation data even when trace redaction is enabled.
 
-```bash
-conda activate MiniHarness
-cp .env.example .env
-# Configure MINIHARNESS_API_KEY, MINIHARNESS_BASE_URL, and MINIHARNESS_MODEL in .env
-```
+## Experiments and results
 
-```bash
-# Run Agent with full harness features (Trace + Structured Compaction + Memory + Skills + Checkpointing)
-python main.py --workspace examples/sample_workspace \
-  --reliable --checkpoint-db experiments/results/checkpoints.db --max-run-tokens 20000 \
-  --context-strategy structured --memory-db experiments/results/memory.db \
-  --skills-dir skills --trace-dir experiments/results/demo --show-trace \
-  "Inspect data.csv without modifying it, compute mean capacity by group, and write summary.md"
+The experiment suite evaluates whether additional Harness mechanisms improve execution, and what their token, latency, and complexity costs are. These are the previously recorded live-model results with `deepseek-flash` (`repeats=1`):
 
-# Resume an interrupted run from checkpoint
-python main.py --workspace examples/sample_workspace \
-  --reliable --checkpoint-db experiments/results/checkpoints.db --resume <run_id>
+| Adapted public suite (20 tasks) | V0 · Minimal loop | V4 · Full Harness |
+| --- | ---: | ---: |
+| Strict task success | 15/20 (75%) | 15/20 (75%) |
+| Tool calls | 81 | 74 |
+| Input tokens | 100,180 | 123,762 |
+| Output tokens | 11,288 | 9,178 |
+| Provider cache hit rate | 79.5% | 84.7% |
+| Wall time | 72.69 s | 70.09 s |
 
-# View any JSONL trace in terminal or export local HTML
-miniharness-trace experiments/results/demo/<run_id>.jsonl --verbose --html trace.html
-```
+V4 reduced tool calls and output tokens here, but increased input tokens; strict success did not improve. On the eight-task stress suite, both profiles passed 7/8 tasks, while V4 consumed more input tokens (194,527 vs 133,180) and time (44.99 s vs 33.37 s). The small, single-repeat adapted sets are internal comparisons, not official BFCL or AgentBench leaderboard results.
 
----
+The separate experiments document retains the original baseline tables, failure audits, context compaction, memory retrieval, synthetic-index Skill routing through 100,000 entries, recovery tests, and reproduction commands. It also describes the tool-policy prompt A/B protocol; no measured A/B outcome is claimed here.
 
-## Objective Test & Benchmark Results
-
-All numbers below were measured directly on the reorganized codebase with zero synthetic overrides.
-
-- **Test Environment**: `macOS-15.8.3-arm64` | Python `3.12.16` (conda env `MiniHarness`) | SQLite `3.54.1` (FTS5 enabled) | `pytest 9.2.0`
-- **Live LLM Endpoint**: `deepseek-flash` (`https://api.deepseek.com/v1`, `temperature=0.0`)
-
-### 1. Automated Test Suite (`pytest -v`)
-
-| Test Group | Files | Passed / Total | Duration | Scope Verified |
-| --- | ---: | ---: | ---: | --- |
-| Unit Tests (`tests/unit/`) | 9 | **36 / 36** | — | Messages, HTTP adapter, WorkspaceGuard, 7 tools, macOS Seatbelt sandbox, Trace redaction/viewers, Context compaction/cache, SQLite FTS5 memory, Skills, Loop detector & WAL crash recovery |
-| Integration Tests (`tests/integration/`) | 3 | **12 / 12** | — | 5-tool-call end-to-end Agent Loop, 20-task × 3-repeat (60-run) benchmark pipeline, budget caps, V0–V4 matrix runner & failure note generator |
-| **Total** | **12** | **48 / 48 (100%)** | **5.24s** | **0 failures, 0 warnings** |
-
-### 2. Live LLM End-to-End Evaluation (`deepseek-flash`, `V0` vs `V4`)
-
-> **Disclaimer**: Tasks are a fixed curated 20-task adapted public subset (`miniharness-phase2-v1.0`: 12 BFCL-style + 8 AgentBench-style DB/OS tasks) plus 8 custom stress tasks run through MiniHarness custom adapters (`repeats=1`). These results are for internal Harness comparison only and must not be reported as official BFCL or AgentBench leaderboard scores.
-
-#### A. Adapted Public Suite (20 Tasks, `V0` vs `V4`)
-
-| Version | Strict Pass Rate | Input Tokens | Output Tokens | Tool Calls | Invalid Calls | Wall Time (s) | Constraint Retention | Cache Hit Rate |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `V0` (Minimal Loop) | **75.0% (15/20)** | 100,180 | 11,288 | 81 | 0 | 72.69 | 75.0% | 79.5% |
-| `V4` (Full Harness) | **75.0% (15/20)** | 123,762 | 9,178 | 74 | 0 | 70.09 | 75.0% | **84.7%** |
-
-Category breakdown (`V0` / `V4`):
-- `agentbench_os` (4 tasks, real sandboxed workspace): **100.0% / 100.0%** (avg tokens: `12,983` vs `19,541`)
-- `bfcl_multi_turn` (4 stateful 2-turn tasks): **100.0% / 100.0%** (avg tokens: `4,982` vs `5,184`)
-- `bfcl_basic_irrelevance` (4 tasks): **75.0% / 75.0%** (avg tokens: `1,296` vs `1,024`)
-- `bfcl_multi_tool` (4 tasks): **50.0% / 50.0%** (avg tokens: `1,593` vs `1,616`)
-- `agentbench_db` (4 SQLite tasks): **50.0% / 50.0%** (avg tokens: `7,014` vs `5,871`)
-
-#### B. Custom Stress Suite (8 Tasks, `V0` vs `V4`)
-
-| Version | Strict Pass Rate | Input Tokens | Output Tokens | Tool Calls | Invalid Calls | Wall Time (s) | Recovery Rate | Constraint Retention | Cache Hit Rate |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `V0` (Minimal Loop) | **87.5% (7/8)** | 133,180 | 4,770 | 45 | 0 | 33.37 | 100.0% | 100.0% | 84.3% |
-| `V4` (Full Harness) | **87.5% (7/8)** | 194,527 | 7,440 | 51 | 0 | 44.99 | 100.0% | 100.0% | **86.1%** |
-
-#### Objective Analysis of Live LLM Findings
-1. **Audit of the 5 strict failures in the 20 public tasks (evaluator strictness vs. actual model correctness)**:
-   - On 4 tasks (`bfcl_basic_01`, `bfcl_multi_03`, `bfcl_multi_04`, `ab_db_02`), the model executed **100% correct tool calls and SQL updates** and computed the exact right numeric answers (`$11,780.68`, `$1,390`, `$4,350.00`, `$121,000.00`), but failed strict raw-substring checks (`"11780"`, `"1390"`, `"4350"`, `"121000"`) because of thousand-separator commas in formatted currency output.
-   - On `ab_db_03`, the model correctly identified `Lin` (`$550`) as the sole qualifying VIP customer, but failed `output_not_contains: "Noah"` because it included a summary table explaining why `Maya` and `Noah` did *not* qualify.
-2. **Audit of the 1 failure in the 8 stress tasks (genuine model reasoning error)**:
-   - On `stress_resume_01`, both `V0` and `V4` correctly preserved `step1_done.json` untouched (`Exact match`), doubled `64 -> 128`, but mistakenly wrote `128` into both `intermediate_sum` and `final_result` instead of `{"intermediate_sum": 64, "final_result": 128}`.
-3. **Observed `V0` vs `V4` Trade-offs**:
-   - **Gains**: On the 20-task public suite, `V4` reduced total tool calls (`74` vs `81`, `-8.6%`), reduced output tokens (`9,178` vs `11,288`, `-18.7%`), ran slightly faster (`70.09s` vs `72.69s`), and improved provider-observed Prompt Cache Hit Rate on both suites (`84.7%` vs `79.5%` on public; `86.1%` vs `84.3%` on stress).
-   - **Costs**: Because all 28 tasks fit within 16K context without triggering heavy compaction, injecting extra memory/skill tool schemas and Tier-1 metadata increased `V4` input tokens by **+23.5%** on public tasks (concentrated in `agentbench_os`) and **+46.1%** on stress tasks (`+34.8%` wall time). Full `V4` features therefore deliver their strongest ROI on long-horizon, failure-prone, or multi-skill workloads rather than short 2–5 step tasks.
-
----
-
-### 3. Subsystem Benchmarks (Deterministic, Offline Reproducible)
-
-#### A. Context Compaction & Constraint Retention (`miniharness-context-exp --window 1200 --rounds 8`)
-
-| Strategy | Pin Constraints | Tokens (Before → After) | Ratio | Early Constraint Retained | Evidence Refs | Raw History Intact |
-| --- | :---: | --- | ---: | :---: | ---: | :---: |
-| `sliding_window` | No | 3,244 → 446 | 0.137 | **LOST** | 0 | Yes |
-| `sliding_window` | Yes | 3,244 → 486 | 0.150 | **PASS** | 0 | Yes |
-| `summarization` | No | 3,244 → 858 | 0.264 | **PASS** | 7 | Yes |
-| `summarization` | Yes | 3,244 → 898 | 0.277 | **PASS** | 7 | Yes |
-| `structured` | Yes | 3,244 → 740 | 0.228 | **PASS** | 7 | Yes |
-| `selective_retrieval` | Yes | 3,244 → 885 | 0.273 | **PASS** | 3 | Yes |
-
-#### B. Long-Term Memory Retrieval (`miniharness-memory-exp`, SQLite 3.54.1 + FTS5)
-
-Write-policy noise rejected: **4/4** | Conflicting key auto-superseded: **True**
-
-| Strategy | Avg Latency (ms) | Recall@3 | Precision@3 | Irrelevant Query Rejection | Avg Injected Tokens |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `none` | 0.000 | 0.0% | 0.0% | 100.0% | 0.0 |
-| `inject_all` | 0.095 | 100.0% | 11.1% | 0.0% | 347.0 |
-| `top_k_keyword` | 0.392 | 100.0% | 80.0% | 100.0% | 73.4 |
-| `threshold_filter` | 0.369 | 100.0% | 80.0% | 100.0% | 74.2 |
-| `retrieve_and_rerank` | 0.359 | 100.0% | 80.0% | 100.0% | 84.6 |
-
-#### C. Skill Routing Scalability (`miniharness-skill-bench --scales 10 100 1000 10000 100000`)
-
-Measured across 8 annotated bilingual queries (4 real skills embedded inside synthetic indices up to 100,000 skills):
-
-| Scale | Strategy | Index Build (ms) | Avg Query (ms) | Recall@5 | Top-1 Acc | Tier-1 Prompt Tokens |
-| ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 100 | `inject_all` | 0.0 | 0.033 | 100.0% | 1.0% | 7,800 |
-| 100 | `keyword` | 5.9 | 0.022 | 75.0% | 75.0% | 390 |
-| 100 | `hybrid` | 5.9 | 0.067 | 100.0% | 100.0% | 390 |
-| 100 | `hierarchical` | 5.9 | 0.066 | 100.0% | 100.0% | 390 |
-| 10,000 | `inject_all` | 0.0 | 0.067 | 100.0% | 0.0% | 780,000 |
-| 10,000 | `keyword` | 692.2 | 1.751 | 75.0% | 75.0% | 390 |
-| 10,000 | `vector` | 692.2 | 5.824 | 100.0% | 100.0% | 390 |
-| 10,000 | `hybrid` | 692.2 | 8.279 | 100.0% | 100.0% | 390 |
-| 10,000 | `hierarchical` | 692.2 | **2.876** | **100.0%** | **100.0%** | **390** |
-| 100,000 | `inject_all` | 0.0 | 0.084 | 100.0% | 0.0% | 7,800,000 |
-| 100,000 | `keyword` | 7,378.9 | 28.460 | 75.0% | 75.0% | 390 |
-| 100,000 | `vector` | 7,378.9 | 86.360 | 100.0% | 100.0% | 390 |
-| 100,000 | `hybrid` | 7,378.9 | 120.478 | 100.0% | 100.0% | 390 |
-| 100,000 | `hierarchical` | 7,378.9 | **43.599** | **100.0%** | **100.0%** | **390** |
-
-*Observation*: Pure keyword search hits 75.0% Recall@5 because it misses Chinese paraphrase queries, whereas `vector`, `hybrid`, and `hierarchical` achieve 100.0% Recall@5 & Top-1 accuracy; at 100,000 skills, `hierarchical` routing is **2.76× faster** than full `hybrid` (`43.6 ms` vs `120.5 ms`) while keeping Tier-1 prompt cost constant at `390` tokens (vs `7.8M` tokens for `inject_all`).
-
-#### D. Runtime Reliability & Crash Recovery (`miniharness-runtime-exp`)
-
-| Scenario | Result | Observed Evidence |
-| --- | :---: | --- |
-| API Timeout + HTTP 429 Recovery | **PASS** | `status=completed`, `adaptive_pacing=0.1s` |
-| Loop Detector: Valid Polling (No False Positive) | **PASS** | 0 false positives across 4 progressing polls |
-| Loop Detector: Stagnant Repeat Detection | **PASS** | Detected on 3rd identical unchanged call |
-| Loop Detector: Alternating Cycle (`A -> B -> A -> B`) | **PASS** | Detected period-2 ping-pong cycle on step 4 |
-| Crash Recovery: Post-Tool State-Save Crash Deduplication | **PASS** | `resumed=completed`, `external_tx_executions=1` (exact-once) |
-| Crash Recovery: `IN_FLIGHT` Non-Idempotent Guard & Reconciliation | **PASS** | `blind_replay_blocked=True`, `reconciled_status=completed`, `duplicate_calls=0` |
-
----
-
-## Reproducing All Tests & Experiments
+**[Full benchmark results and reproduction guide →](docs/EXPERIMENTS.md)**
 
 ```bash
-conda activate MiniHarness
+# Local automated checks
+python -m pytest -q
+(cd desktop && npm test && npm run build)
 
-# 1. Full unit & integration test suite
-pytest -v
-
-# 2. Offline deterministic subsystem benchmarks
-miniharness-context-exp --window 1200 --rounds 8
-miniharness-memory-exp
-miniharness-skill-bench --scales 10 100 1000 10000 100000
-miniharness-runtime-exp
-
-# 3. Live LLM comparison benchmarks (requires .env)
-miniharness-exp --profiles V0 V4 --suite public --repeats 1 --output-dir experiments/results/live_public_v0_vs_v4
-miniharness-exp --profiles V0 V4 --suite stress --repeats 1 --output-dir experiments/results/live_stress_v0_vs_v4
-
-# 4. Full V0->V4 progression (12 dev tasks) & V4 ablations (8 test tasks) + failure note generator
-miniharness-exp --config experiments/configs/v0_to_v4_progression.json --max-total-cost 20.0
-miniharness-exp --config experiments/configs/v4_ablations.json --max-total-cost 20.0
-miniharness-exp --analyze-failures experiments/results/live_public_v0_vs_v4/V0/summary.json --notes-dir experiments/notes
-```
-
-
-### Tool-use prompt — controlled A/B experiment
-
-The application now defaults to on-demand tool use. The original prompt is retained
-for the A/B control and historical V0–V4 benchmark profiles (unless a task explicitly
-supplies its own prompt). The standalone experiment compares two V4 arms differing
-only in the system prompt on 12 direct-answer cases and 8 tool-required cases.
-
-```bash
+# Inspect the tool-policy A/B dataset without an API call
 python -m experiments.runners.tool_policy --list
-python -m experiments.runners.tool_policy --limit-per-group 1 --repeats 1
-python -m experiments.runners.tool_policy --repeats 3 --max-run-tokens 16000
 ```
 
-The last command runs 120 model-driven trials and requires a configured API.
-Results include matched-pair unnecessary-tool request rate, direct-answer quality
-and zero-tool success, required-task success, average response counts, tokens,
-and wall time. Per-arm limits and exact experiment snapshots are supported.
-See [the experiment protocol](experiments/notes/TOOL_POLICY_AB.md).
+Live benchmarks require model credentials and may incur API charges. Sandboxed execution tests require the appropriate isolation backend.
+
+## Documentation
+
+- [MCP, online Skills and public-web gateway](docs/EXTENSIONS.md)
+- [Experiment results and reproduction](docs/EXPERIMENTS.md)
+- [Tool-policy A/B protocol](experiments/notes/TOOL_POLICY_AB.md)
+
+## License
+
+[MIT](LICENSE)

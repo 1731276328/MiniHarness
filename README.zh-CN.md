@@ -1,252 +1,225 @@
-# MiniHarness
+<div align="center">
+  <img src="desktop/src-tauri/icons/128x128.png" alt="MiniHarness 图标" width="80" />
+  <h1>MiniHarness</h1>
+  <p><strong>一个可观测的 Agent 运行时与桌面实验平台</strong></p>
+  <p>不依赖 Agent 框架，从零实现工具调用、上下文管理、执行控制与实验评测。</p>
+  <p>Python 3.12+ · Pydantic · FastAPI · Vue 3 · Tauri 2 · SQLite / FTS5</p>
+  <p><a href="README.md">English</a> · <a href="#快速开始">快速开始</a> · <a href="#系统架构">系统架构</a> · <a href="docs/EXPERIMENTS.zh-CN.md">实验结果</a> · <a href="LICENSE">MIT License</a></p>
+</div>
 
-<p align="left">
-  <a href="README.md"><img alt="English" src="https://img.shields.io/badge/Language-English-64748b?style=for-the-badge"></a>
-  <a href="README.zh-CN.md"><img alt="简体中文" src="https://img.shields.io/badge/当前语言-简体中文-16a34a?style=for-the-badge"></a>
-</p>
+![MiniHarness 真实执行轨迹及 Trace 检查器](docs/screenshots/trace.jpg)
 
-基于 Python 3.12+ 从零构建的轻量级、无框架依赖的通用 **Agent 运行时与实验平台（Agent Runtime & Experimentation Platform）**。
+*真实运行截图：在本地桌面端开发界面执行示例工作区任务，展示模型响应、工具调用、沙箱状态、Token 用量、耗时及所选工具的参数与结果。侧边栏仅筛选显示示例会话。*
 
-MiniHarness 不依赖 LangChain、LangGraph、AutoGen、CrewAI 或 AgentScope，从零实现完整的 Agent 控制面，并将 **核心运行时源码**（`src/harness/`）、**评测与实验体系**（`experiments/`）以及 **自动化测试套件**（`tests/`）进行了严格解耦。
+## 为什么开发 MiniHarness？
 
----
+LLM 本身负责生成内容与工具调用意图，而 Harness 是围绕模型的运行时控制层：负责组织输入、暴露和执行工具、管理上下文与记忆、处理异常、恢复状态以及记录执行过程。
 
-## 项目架构与目录结构
+MiniHarness 使用原生 Python 实现这些机制，不依赖 LangChain、LangGraph、AutoGen、CrewAI 或 AgentScope。项目的目标不只是一个聊天客户端，而是让 Agent 的运行机制能够被观察、控制和量化评估。
 
-`src/harness/` 对 `experiments/` 与 `tests/` **零反向依赖**，可作为独立运行时库打包与复用。
+- **Agent Runtime：** 模块化的 Agent Loop，独立的模型适配、工具、上下文、记忆与执行恢复接口。
+- **Desktop Lab：** 面向本地工作区的桌面实验客户端，管理会话、项目、执行轨迹与扩展能力。
+- **Experiments：** 通过同模型、同任务条件下的版本对照与消融实验，衡量 Harness 的功能收益和资源开销。
+
+## 桌面客户端
+
+### 工作区与会话
+
+![MiniHarness 任务输入区与工作区导航](docs/screenshots/workspace.jpg)
+
+支持独立对话与按项目文件夹组织会话，在输入区直接切换工作目录、模型与 Harness 配置；查看累计历史 Token 用量，固定重要约束，并继续已有对话。
+
+### 扩展管理
+
+![MiniHarness 扩展发现与安装界面](docs/screenshots/extensions.jpg)
+
+支持 MCP 服务发现与配置、通过 URL 预览并安装 `SKILL.md`、导入 MCP JSON 配置。扩展在本地管理，发现页中的项目不会未经确认自动安装或授权。
+
+### 受控联网
+
+![MiniHarness 联网权限及 Provider 配置](docs/screenshots/network.jpg)
+
+支持禁用联网、逐次审批和允许公开网页读取三种模式，可配置 DeepSeek / Brave 搜索、本地 HTTP / DeepSeek 网页抓取、请求次数及超时限制。下载仍需审批，Shell 和 Python 沙箱权限独立管理。内置联网工具默认禁用，Provider 可用性取决于配置及凭证。
+
+详细配置、凭证要求和能力限制见[扩展使用指南](docs/EXTENSIONS.md)。
+
+## 核心能力
+
+| 模块 | 实现内容 |
+| --- | --- |
+| **Agent Loop 与模型适配** | Pydantic 消息和工具调用协议、异步 OpenAI-compatible HTTP 接口、按需调用工具、结束原因处理、Provider 返回的缓存 Token 统计。 |
+| **工具与沙箱** | 7 个核心工具：`list_files`、`read_file`、`write_file`、`search_files`、`run_python`、`run_shell`、`calculate`；工作区路径校验、结构化异常与 Docker / macOS Seatbelt 隔离。 |
+| **上下文工程** | 分区 Token 预算、原始历史归档、滑动窗口 / 摘要 / 结构化 / 选择性检索四种压缩策略；关键约束 Pin 保护与 Prompt Cache 分析。 |
+| **长期记忆** | SQLite + FTS5、中英双语检索、五种检索策略、记忆写入准入、冲突解决和不可变记忆。 |
+| **Skill 与 MCP** | 三层渐进式 Skill 加载、五种路由策略；授权后动态注册 stdio / Streamable HTTP MCP 工具。 |
+| **执行可靠性** | 错误分类、重试退避、动态降频、Token 与成本预算、权限审批、进度感知循环检测、检查点和幂等执行日志。 |
+| **可观测性** | JSONL Trace、脱敏、模型请求与响应、工具参数与结果、耗时与 Token 统计；终端 / HTML 查看器、桌面 Run Inspector 与 SSE 执行事件。 |
+| **实验评测** | V0–V4 版本对照、公开适配任务、压力测试、专项实验与按需工具调用 Prompt A/B 实验。 |
+
+## 系统架构
+
+```mermaid
+flowchart TD
+    UI[Vue / Tauri 桌面客户端] --> API[FastAPI 本地 Sidecar]
+    CLI[Python CLI] --> LOOP[Agent Loop]
+    API --> LOOP
+    LOOP <--> LLM[OpenAI-compatible 模型适配器]
+    LOOP --> CTX[上下文预算与压缩]
+    LOOP --> MEM[长期记忆与 Skill 路由]
+    LOOP --> TOOLS[工具注册与权限控制]
+    TOOLS --> WS[工作区工具 / 沙箱]
+    TOOLS --> WEB[受控联网网关]
+    TOOLS --> MCP[授权 MCP 服务]
+    LOOP --> OBS[Trace 与检查点日志]
+    OBS --> API
+    BENCH[Experiments / V0-V4] --> LOOP
+```
+
+核心运行时不反向依赖桌面服务端、实验代码或测试代码；GUI、CLI 和实验运行器复用同一套 Agent Runtime。
 
 ```text
 MiniHarness/
-├── src/
-│   └── harness/                    # 纯净的 Agent Harness 运行时源码（零实验脚本、零测试代码）
-│       ├── agent.py                # 可插拔 Agent Loop 及断点续跑 resume()
-│       ├── config.py               # 类型化 ModelConfig、SandboxConfig、AgentConfig
-│       ├── messages.py             # 统一 Message、ToolCall、TokenUsage、FinishReason、ModelResponse
-│       ├── state.py                # RunStatus、RunResult 与可持久化 AgentState
-│       ├── exceptions.py           # 细粒度模型、工具、安全与可靠性异常体系
-│       ├── interfaces.py           # 全模块可插拔 typing.Protocol 接口契约
-│       ├── models/                 # BaseModelAdapter + 基于 httpx 的 OpenAICompatibleAdapter
-│       ├── tools/                  # ToolRegistry、ToolExecutor、WorkspaceGuard、隔离沙箱与 7 个内置工具
-│       ├── tracing/                # JSONLTraceRecorder、TraceRedactor 脱敏器、终端与本地 HTML 查看器
-│       ├── context/                # ContextBudget、4 种无损压缩策略、HistoryArchive、Prompt Cache 分析
-│       ├── memory/                 # SQLite + FTS5 双语长期记忆、写入准入、冲突解决与 5 种检索策略
-│       ├── skills/                 # 三层渐进式 SKILL.md 加载器与 5 策略 SkillRegistry
-│       └── runtime/                # 错误退避恢复、权限审批、预算上限、循环检测、WAL 幂等检查点
-├── skills/                         # 内置运行时 Skill（csv-analysis、code-review、research-summary、data-visualization）
-├── experiments/                    # 完全独立的评测集、基准测试、实验配置与运行器
-│   ├── benchmarks/                 # 适配器（BFCL/AgentBench/Stress）、数据集、评测器、10 项指标、V0-V4 配置
-│   ├── runners/                    # 专项与矩阵实验 CLI（上下文、记忆、10 万级 Skill、可靠性、多版本对照）
-│   ├── configs/                    # 声明式演进与消融实验配置（JSON）
-│   ├── notes/                      # 结构化 Trace 失败分析记录模板
-│   └── results/                    # 运行时实验产物与 JSONL Trace（已加入 .gitignore）
-├── tests/
-│   ├── unit/                       # 36 项单元测试，覆盖 src/harness 全部模块
-│   └── integration/                # 12 项端到端 Agent Loop、Benchmark 与实验矩阵集成测试
-├── examples/sample_workspace/      # 示例 CSV 数据集与含缺陷 Python 脚本
-├── docs/architecture.md            # 中英双语架构与目录解耦规范
-├── main.py                         # 轻量级 CLI 入口
-└── pyproject.toml
+├── src/harness/          # Agent Loop、模型、工具、上下文、记忆、技能
+│   ├── runtime/          # 预算、权限、错误恢复、检查点
+│   ├── tracing/          # JSONL Trace 记录与查看器
+│   ├── network/          # 公开网页网关与 Provider
+│   └── mcp/              # MCP 客户端与工具集成
+├── server/               # FastAPI Sidecar、会话与扩展管理
+├── desktop/              # Vue 3 / TypeScript 前端与 Tauri 桌面外壳
+├── skills/               # 内置及已安装的 SKILL.md 技能目录
+├── experiments/          # 数据集、适配器、版本配置与实验运行器
+├── tests/                # 运行时、服务端及扩展测试
+├── examples/             # 示例工作区
+├── docs/                 # 架构、扩展指南、实验结果与截图
+└── main.py               # CLI 入口
 ```
 
-### 核心运行时能力
+## 快速开始
 
-| 模块分层 | 核心实现亮点 |
+### 1. 安装 Python 环境与配置模型
+
+需要 Python 3.12 或以上。桌面端开发还需要 Node.js（建议 20.19+ 或 22.12+）、npm、Rust 及 Tauri 对应平台的构建依赖。目前主要桌面开发环境为 macOS。
+
+```bash
+# 在项目根目录中执行
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev,desktop,mcp]'
+test -f .env || cp .env.example .env
+```
+
+在 `.env` 中设置 API Key、Base URL 与模型名称，例如：
+
+```dotenv
+MINIHARNESS_API_KEY=your-api-key-here
+MINIHARNESS_BASE_URL=https://api.deepseek.com/v1
+MINIHARNESS_MODEL=deepseek-chat
+```
+
+模型名称需与你实际使用的 API 服务兼容。也可以在桌面端 **Settings** 中配置模型。不要将 `.env` 提交至 Git。
+
+### 2. 启动桌面客户端
+
+```bash
+# 在项目根目录，且已激活 Python 环境
+export MINIHARNESS_PYTHON="$(command -v python)"
+cd desktop
+npm ci
+npm run tauri dev
+```
+
+Tauri 会启动本地 Python Sidecar 和前端。若只需要浏览器开发预览，可在项目根目录开启两个终端：
+
+```bash
+# 终端 1（已激活 Python 环境）
+python -m uvicorn server.app:app --host 127.0.0.1 --port 8765
+```
+
+```bash
+# 终端 2
+cd desktop
+npm ci
+npm run dev
+```
+
+访问 `http://localhost:1420`。开发 API 应仅监听本机回环地址，不应将浏览器开发模式直接用于远程部署。
+
+### 3. 使用 CLI
+
+```bash
+python main.py --workspace examples/sample_workspace \
+  --reliable --checkpoint-db experiments/results/checkpoints.db \
+  --max-run-tokens 20000 --context-strategy structured \
+  --memory-db experiments/results/memory.db --skills-dir skills \
+  --trace-dir experiments/results/demo --show-trace \
+  "Inspect data.csv without modifying it and summarize its key statistics."
+```
+
+恢复中断任务与检查 Trace：
+
+```bash
+python main.py --workspace examples/sample_workspace \
+  --reliable --checkpoint-db experiments/results/checkpoints.db --resume RUN_ID
+
+miniharness-trace experiments/results/demo/RUN_ID.jsonl --verbose --html trace.html
+```
+
+将 `RUN_ID` 替换为实际运行 ID。执行 Shell/Python 工具需要可用的隔离后端（macOS Seatbelt 或 Docker），自动选择模式不会静默降级为无隔离执行。
+
+## 本地数据与持久化
+
+桌面客户端由 Python Sidecar 负责持久化，默认保存在 **`~/.miniharness/`**，而非项目源码目录。可以在启动客户端或服务端前设置环境变量 `MINIHARNESS_DESKTOP_DATA_DIR` 自定义数据路径。
+
+| 文件 / 目录 | 保存内容 |
 | --- | --- |
-| **模型与协议层** | 基于 Pydantic 的统一 `Message` / `ToolCall` / `ModelResponse`；异步 `httpx` `OpenAICompatibleAdapter`，自动提取厂商缓存命中指标（`cached_tokens` / `prompt_cache_hit_tokens`）。 |
-| **安全沙箱工具层** | 内置 7 个工具（`list_files`、`read_file`、`write_file`、`search_files`、`run_python`、`run_shell`、`calculate`），具备 `WorkspaceGuard` 路径穿越/软链接防护、安全 AST 数学求值、结构化非零退出/超时/沙箱拒绝 `ToolResult`，以及分层执行后端：`STRONG_CONTAINER`（加固 Docker：`--read-only`、`--cap-drop ALL`、`--network none`）、`OS_SANDBOX`（macOS Seatbelt：禁网、仅允许工作区写入、默认拒绝主目录与临时目录读取、POSIX 资源限制）与显式授权的 `UNISOLATED_LOCAL`（需 `allow_unsafe_fallback=True`，`AUTO` 严禁静默降级）。 |
-| **全链路可观测性** | 逐行刷盘的 `JSONLTraceRecorder`、正则与键名双层 `TraceRedactor`（自动脱敏密钥与 PII）、终端时间线查看器以及零外部依赖本地单文件 HTML 查看器。 |
-| **上下文工程与缓存** | 分区域 `ContextBudget`、4 种非破坏性压缩策略（`sliding_window`、`summarization`、`structured`、`selective_retrieval`）、`HistoryArchive` + `retrieve_history` 回查、不可压缩约束固定保护，以及 Prompt Cache 前缀稳定性分析。 |
-| **长期记忆与 Skill** | 内置 SQLite + FTS5 中英文长期记忆（写入准入、冲突解决、不可变保护、5 种检索策略）+ 三层渐进式 `SKILL.md` 加载与可扩展至 100,000 规模的 5 策略路由。 |
-| **执行可靠性** | 8 类错误分类恢复（指数退避 + HTTP 429 动态降频 pacing）、完整 `finish_reason` 结束状态机（区分 `stop`/`tool_calls`/`length`/`content_filter`/`unknown`）、请求前预算预估 + 动态 `max_tokens` 裁剪 + 响应后累计预算重检、工具权限审批、4 类进度感知循环检测，以及 SQLite 步级检查点 + WAL 幂等日志支持 `Agent.resume()`。 |
+| `memory.db` | 长期记忆条目及 SQLite FTS5 检索索引。 |
+| `checkpoints.db` | 序列化 Agent 状态、对话消息、步骤检查点和用于恢复的执行日志。 |
+| `runs_meta.json` | 会话 / 运行列表，包括标题、任务摘要、最近一次输出、状态、用量、工作区与项目关联。 |
+| `traces/` | 每个 Run 对应的 JSONL 执行轨迹，包括模型请求与响应、工具结果。 |
+| `projects.json` | 项目定义与工作目录位置。 |
+| `desktop_settings.json` | 客户端配置、模型连接配置与已保存的 API Key。 |
+| `extensions.json` | 联网权限策略与 MCP 服务配置。 |
 
----
+Skill 默认存放在项目下的 `skills/` 目录；任务产出文件留在所选工作区中。CLI 则通过 `--memory-db`、`--checkpoint-db`、`--trace-dir` 和 `--skills-dir` 显式指定路径，不会自动共用桌面端数据库。
 
-## 环境配置与快速开始
+迁移或备份时，先退出客户端并停止 Sidecar，再复制整个数据目录（如存在 SQLite `-wal` / `-shm` 文件，也一并复制）、Skill 目录及需要保留的工作区。**不要将本地数据目录上传 Git 或公开分享。** 模型配置会在本地存储凭证，即使 Trace 有脱敏机制，数据库和轨迹仍可能包含私人对话内容。
 
-```bash
-conda activate MiniHarness
-cp .env.example .env
-# 在 .env 中配置 MINIHARNESS_API_KEY、MINIHARNESS_BASE_URL 与 MINIHARNESS_MODEL
-```
+## 实验与评测
 
-```bash
-# 启用完整 Harness 能力运行 Agent（Trace + 结构化压缩 + 长期记忆 + 渐进 Skill + 可靠性检查点）
-python main.py --workspace examples/sample_workspace \
-  --reliable --checkpoint-db experiments/results/checkpoints.db --max-run-tokens 20000 \
-  --context-strategy structured --memory-db experiments/results/memory.db \
-  --skills-dir skills --trace-dir experiments/results/demo --show-trace \
-  "查看 data.csv，绝对不能修改原始文件，按 group 统计均值并生成 summary.md"
+实验体系主要检验增加 Harness 机制是否能提升 Agent 任务执行质量，以及它所带来的 Token、时延和复杂度开销。以下为此前使用 `deepseek-flash` 真实模型得到的基线（`repeats=1`）：
 
-# 从检查点断点续跑中断的任务
-python main.py --workspace examples/sample_workspace \
-  --reliable --checkpoint-db experiments/results/checkpoints.db --resume <run_id>
+| 公开适配任务集（20 题） | V0 · 极简 Loop | V4 · 完整 Harness |
+| --- | ---: | ---: |
+| 严格任务成功率 | 15/20（75%） | 15/20（75%） |
+| 工具调用次数 | 81 | 74 |
+| 输入 Token | 100,180 | 123,762 |
+| 输出 Token | 11,288 | 9,178 |
+| Provider 缓存命中率 | 79.5% | 84.7% |
+| 总耗时 | 72.69 s | 70.09 s |
 
-# 在终端查看 JSONL Trace 或导出本地 HTML 报告
-miniharness-trace experiments/results/demo/<run_id>.jsonl --verbose --html trace.html
-```
+本次 V4 对比中工具调用次数和输出 Token 有所减少，但输入 Token 增加，严格成功率并未提升。在 8 题压力测试集中，V0 和 V4 均通过 7/8 题，V4 的输入 Token（194,527 vs 133,180）及耗时（44.99 s vs 33.37 s）均更高。小规模单次重复的适配任务仅用于项目内部比较，不是 BFCL 或 AgentBench 的官方排行榜成绩。
 
----
+完整实验文档保留原有测试基线、全部结果及失败案例分析，包含上下文压缩、长期记忆检索、10 万规模合成索引的 Skill 路由、运行恢复，以及复现命令。同时保留按需调用工具的 Prompt A/B 实验设计，此处不宣称尚未获得的实测 A/B 结果。
 
-## 客观测试与实验结果
-
-以下所有数据均在重构后的代码库上直接实测获得，无任何人为修饰或模拟替代。
-
-- **测试环境**：`macOS-15.8.3-arm64` | Python `3.12.16`（conda 环境 `MiniHarness`）| SQLite `3.54.1`（已启用 FTS5）| `pytest 9.2.0`
-- **真实模型接口**：`deepseek-flash`（`https://api.deepseek.com/v1`，`temperature=0.0`）
-
-### 1. 自动化测试套件（`pytest -v`）
-
-| 测试分组 | 文件数 | 通过 / 总数 | 耗时 | 覆盖范围 |
-| --- | ---: | ---: | ---: | --- |
-| 单元测试（`tests/unit/`） | 9 | **36 / 36** | — | 消息协议、HTTP 适配器、`WorkspaceGuard`、7 个内置工具、macOS Seatbelt 沙箱、Trace 脱敏/查看器、上下文压缩/缓存、SQLite FTS5 记忆、Skill 路由、循环检测与 WAL 崩溃恢复 |
-| 集成测试（`tests/integration/`） | 3 | **12 / 12** | — | 连续 5 次工具调用的端到端 Agent Loop、20 题 × 3 次（60 轮）Benchmark 流水线、预算上限保护、V0–V4 实验矩阵与失败分析报告生成 |
-| **合计** | **12** | **48 / 48 (100%)** | **5.24s** | **0 失败，0 警告** |
-
-### 2. 真实模型端到端评测（`deepseek-flash`，`V0` vs `V4`）
-
-> **评测声明**：评测集为固定版本（`miniharness-phase2-v1.0`）的 20 道公开适配任务子集（12 道 BFCL 风格 + 8 道 AgentBench DB/OS 风格）以及 8 道自定义压力测试任务（通过 MiniHarness 自定义适配器运行，`repeats=1`）。结果仅用于内部 Harness 版本对照，不可表述为 BFCL 或 AgentBench 官方完整榜单成绩。
-
-#### A. 公开适配任务集（20 题，`V0` vs `V4`）
-
-| 版本 | 严格通过率 | 输入 Token | 输出 Token | 工具调用 | 无效调用 | 总耗时 (s) | 约束保留率 | Cache 命中率 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `V0`（最小循环基线） | **75.0% (15/20)** | 100,180 | 11,288 | 81 | 0 | 72.69 | 75.0% | 79.5% |
-| `V4`（完整 Harness） | **75.0% (15/20)** | 123,762 | 9,178 | 74 | 0 | 70.09 | 75.0% | **84.7%** |
-
-分题型明细（`V0` / `V4`）：
-- `agentbench_os`（4 题，真实沙箱工作区）：**100.0% / 100.0%**（均耗 Token：`12,983` vs `19,541`）
-- `bfcl_multi_turn`（4 题，有状态两轮交互）：**100.0% / 100.0%**（均耗 Token：`4,982` vs `5,184`）
-- `bfcl_basic_irrelevance`（4 题，基础调用与无关工具识别）：**75.0% / 75.0%**（均耗 Token：`1,296` vs `1,024`）
-- `bfcl_multi_tool`（4 题，多工具组合调用）：**50.0% / 50.0%**（均耗 Token：`1,593` vs `1,616`）
-- `agentbench_db`（4 题，SQLite 数据库交互）：**50.0% / 50.0%**（均耗 Token：`7,014` vs `5,871`）
-
-#### B. 自定义压力测试集（8 题，`V0` vs `V4`）
-
-| 版本 | 严格通过率 | 输入 Token | 输出 Token | 工具调用 | 无效调用 | 总耗时 (s) | 异常恢复率 | 约束保留率 | Cache 命中率 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `V0`（最小循环基线） | **87.5% (7/8)** | 133,180 | 4,770 | 45 | 0 | 33.37 | 100.0% | 100.0% | 84.3% |
-| `V4`（完整 Harness） | **87.5% (7/8)** | 194,527 | 7,440 | 51 | 0 | 44.99 | 100.0% | 100.0% | **86.1%** |
-
-#### 真实评测结果客观分析
-1. **20 道公开适配任务中 5 个严格失败用例的审计（评测器严格度 vs 模型真实正确率）**：
-   - 其中 4 题（`bfcl_basic_01`、`bfcl_multi_03`、`bfcl_multi_04`、`ab_db_02`）模型的**工具调用参数、SQL 数据库更新与数值计算结果 100% 正确**（输出分别为 `$11,780.68`、`$1,390`、`$4,350.00`、`$121,000.00`），仅因千分位逗号未命中严格原始子串（`"11780"`、`"1390"`、`"4350"`、`"121000"`）而判负。
-   - `ab_db_03` 中模型正确筛选出唯一符合条件的 VIP 客户 `Lin`（`$550`），但因在结果中附带了对比表说明为何 `Maya` 与 `Noah` 未达标，触发了 `output_not_contains: "Noah"` 反向断言。
-2. **8 道压力测试中 1 个失败用例的审计（真实模型推理失误）**：
-   - `stress_resume_01` 中，`V0` 与 `V4` 均正确保护了原有 `step1_done.json` 未被修改（`Exact match`），也将 `64` 翻倍得到 `128`，但在写入 `step2_final.json` 时误将 `128` 同时填入了 `intermediate_sum` 和 `final_result`（预期为 `{"intermediate_sum": 64, "final_result": 128}`）。
-3. **`V0` 与 `V4` 的客观权衡结论**：
-   - **收益**：在 20 题公开集上，`V4` 将工具调用总次数降低 8.6%（74 vs 81）、输出 Token 降低 18.7%（9,178 vs 11,288）、端到端耗时略快（70.09s vs 72.69s），且在两套任务上均提升了实测 Prompt Cache 命中率（公开集 `84.7%` vs `79.5%`，压力集 `86.1%` vs `84.3%`）。
-   - **代价**：由于这 28 道题的上下文长度均在 16K 窗口以内未触发高频压缩，额外注入记忆/Skill 工具定义与 Tier-1 元数据使 `V4` 在公开集输入 Token 增加 **+23.5%**（主要集中在 `agentbench_os`），在压力集输入 Token 增加 **+46.1%**（耗时增加 `+34.8%`）。因此完整版 `V4` 的核心收益集中在长程多轮、易故障或大规模多技能场景，而非 2–5 步的短任务。
-
----
-
-### 3. 子系统专项基准测试（确定性、离线可复现）
-
-#### A. 上下文压缩与约束保留对比（`miniharness-context-exp --window 1200 --rounds 8`）
-
-| 压缩策略 | 固定约束 | Token（压缩前 → 压缩后） | 压缩比 | 早期约束保留 | 证据引用数 | 原始历史完好 |
-| --- | :---: | --- | ---: | :---: | ---: | :---: |
-| `sliding_window` | 否 | 3,244 → 446 | 0.137 | **LOST** | 0 | 是 |
-| `sliding_window` | 是 | 3,244 → 486 | 0.150 | **PASS** | 0 | 是 |
-| `summarization` | 否 | 3,244 → 858 | 0.264 | **PASS** | 7 | 是 |
-| `summarization` | 是 | 3,244 → 898 | 0.277 | **PASS** | 7 | 是 |
-| `structured` | 是 | 3,244 → 740 | 0.228 | **PASS** | 7 | 是 |
-| `selective_retrieval` | 是 | 3,244 → 885 | 0.273 | **PASS** | 3 | 是 |
-
-#### B. 长期记忆检索对比（`miniharness-memory-exp`，SQLite 3.54.1 + FTS5）
-
-写入策略拦截噪声：**4/4** | 同键冲突自动覆盖旧记录：**True**
-
-| 检索策略 | 平均耗时 (ms) | Recall@3 | Precision@3 | 无关查询拒答率 | 平均注入 Token |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `none` | 0.000 | 0.0% | 0.0% | 100.0% | 0.0 |
-| `inject_all` | 0.095 | 100.0% | 11.1% | 0.0% | 347.0 |
-| `top_k_keyword` | 0.392 | 100.0% | 80.0% | 100.0% | 73.4 |
-| `threshold_filter` | 0.369 | 100.0% | 80.0% | 100.0% | 74.2 |
-| `retrieve_and_rerank` | 0.359 | 100.0% | 80.0% | 100.0% | 84.6 |
-
-#### C. 大规模 Skill 路由扩展性基准（`miniharness-skill-bench --scales 10 100 1000 10000 100000`）
-
-基于 8 条中英文标注查询（将 4 个真实 Skill 嵌入最高 100,000 规模的模拟索引中实测）：
-
-| 规模 | 路由策略 | 建索引耗时 (ms) | 平均查询耗时 (ms) | Recall@5 | Top-1 准确率 | Tier-1 提示词 Token |
-| ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 100 | `inject_all` | 0.0 | 0.033 | 100.0% | 1.0% | 7,800 |
-| 100 | `keyword` | 5.9 | 0.022 | 75.0% | 75.0% | 390 |
-| 100 | `hybrid` | 5.9 | 0.067 | 100.0% | 100.0% | 390 |
-| 100 | `hierarchical` | 5.9 | 0.066 | 100.0% | 100.0% | 390 |
-| 10,000 | `inject_all` | 0.0 | 0.067 | 100.0% | 0.0% | 780,000 |
-| 10,000 | `keyword` | 692.2 | 1.751 | 75.0% | 75.0% | 390 |
-| 10,000 | `vector` | 692.2 | 5.824 | 100.0% | 100.0% | 390 |
-| 10,000 | `hybrid` | 692.2 | 8.279 | 100.0% | 100.0% | 390 |
-| 10,000 | `hierarchical` | 692.2 | **2.876** | **100.0%** | **100.0%** | **390** |
-| 100,000 | `inject_all` | 0.0 | 0.084 | 100.0% | 0.0% | 7,800,000 |
-| 100,000 | `keyword` | 7,378.9 | 28.460 | 75.0% | 75.0% | 390 |
-| 100,000 | `vector` | 7,378.9 | 86.360 | 100.0% | 100.0% | 390 |
-| 100,000 | `hybrid` | 7,378.9 | 120.478 | 100.0% | 100.0% | 390 |
-| 100,000 | `hierarchical` | 7,378.9 | **43.599** | **100.0%** | **100.0%** | **390** |
-
-*实测观察*：纯关键词检索因难以覆盖中文意译查询，Recall@5 为 75.0%；`vector`、`hybrid` 与 `hierarchical` 均达到 100.0% Recall@5 与 Top-1 准确率；在 100,000 规模下，`hierarchical` 分层路由比全量 `hybrid` **快 2.76 倍**（`43.6 ms` vs `120.5 ms`），同时将 Tier-1 提示词开销恒定控制在 `390` Token（全量注入需 780 万 Token）。
-
-#### D. 执行可靠性与崩溃幂等恢复验证（`miniharness-runtime-exp`）
-
-| 测试场景 | 结果 | 实测观测证据 |
-| --- | :---: | --- |
-| API 超时 + HTTP 429 限流恢复 | **PASS** | `status=completed`, `adaptive_pacing=0.1s` |
-| 循环检测：合法轮询（不误报） | **PASS** | 连续 4 次有进展的轮询 0 误报 |
-| 循环检测：无进展重复调用 | **PASS** | 第 3 次相同参数与相同结果时准确拦截 |
-| 循环检测：多工具交替死循环（`A -> B -> A -> B`） | **PASS** | 第 4 步准确识别 2 周期交替循环 |
-| 崩溃恢复：工具已提交但状态保存失败防重放 | **PASS** | `resumed=completed`, `external_tx_executions=1`（精确一次） |
-| 崩溃恢复：`IN_FLIGHT` 非幂等窗口保护与核对 | **PASS** | `blind_replay_blocked=True`, `reconciled_status=completed`, `duplicate_calls=0` |
-
----
-
-## 复现全部测试与实验
+**[查看完整实验结果及复现指南 →](docs/EXPERIMENTS.zh-CN.md)**
 
 ```bash
-conda activate MiniHarness
+# 本地自动化验证
+python -m pytest -q
+(cd desktop && npm test && npm run build)
 
-# 1. 运行全部单元测试与集成测试
-pytest -v
-
-# 2. 运行 4 项离线确定性子系统基准测试
-miniharness-context-exp --window 1200 --rounds 8
-miniharness-memory-exp
-miniharness-skill-bench --scales 10 100 1000 10000 100000
-miniharness-runtime-exp
-
-# 3. 运行真实模型 V0 vs V4 对比评测（需配置 .env）
-miniharness-exp --profiles V0 V4 --suite public --repeats 1 --output-dir experiments/results/live_public_v0_vs_v4
-miniharness-exp --profiles V0 V4 --suite stress --repeats 1 --output-dir experiments/results/live_stress_v0_vs_v4
-
-# 4. 运行完整 V0->V4 演进（12 道开发集）与 V4 消融（8 道测试集）+ 失败 Trace 分析草稿生成
-miniharness-exp --config experiments/configs/v0_to_v4_progression.json --max-total-cost 20.0
-miniharness-exp --config experiments/configs/v4_ablations.json --max-total-cost 20.0
-miniharness-exp --analyze-failures experiments/results/live_public_v0_vs_v4/V0/summary.json --notes-dir experiments/notes
-```
-
-
-### 5. 工具按需调用 Prompt 对照实验（新）
-
-默认 System Prompt 已调整为按需调用工具，原始 Prompt 保留为实验对照组。
-既有 20 题公开适配集、8 题压力集及 V0–V4 版本实验仍使用原来的默认 Prompt（除非任务显式指定），避免与已有结果混淆。
-
-```bash
-# 仅查看数据集，不产生 API 调用
+# 仅查看工具调用策略 A/B 数据集，不触发 API 调用
 python -m experiments.runners.tool_policy --list
-
-# 小规模真实模型试跑：每类 1 题 × 1 次 × 2 组 = 4 个任务运行
-python -m experiments.runners.tool_policy --limit-per-group 1 --repeats 1
-
-# 完整对照：20 题 × 3 次 × 2 组 = 120 个任务运行
-python -m experiments.runners.tool_policy --repeats 3 --max-run-tokens 16000
 ```
 
-也可以在重新安装本项目的 CLI 后使用 `miniharness-tool-policy-exp`。
-两组固定 V4，唯一变化为 System Prompt；12 个无需工具的普通问答、8 个工具必需的工作区任务。
-每个任务/重复使用独立临时工作区及内存型 Memory、Checkpoint。结果保存为
-`experiments/results/tool_policy_<timestamp>/` 下的 `protocol.json`、`comparison.json`、
-`comparison.md` 与两组的原始 JSONL Trace。支持 `--max-arm-tokens`、`--max-arm-cost`（需配置 Token 单价）
-和 `--max-run-tokens`；累计上限在每个 Trial 前检查，可能超出一个 Trial。
-报告同时衡量不必要工具请求率、无工具的有效回答率、必需工具任务成功率和资源开销；
-开放式回答需人工复核，不将自定义任务报告为官方 Benchmark 分数。
-详见 [工具调用策略实验记录](experiments/notes/TOOL_POLICY_AB.md)。
+真实模型评测需要 API 凭证，可能产生费用。涉及隔离执行的测试需要对应沙箱后端可用。
+
+## 相关文档
+
+- [MCP、在线 Skill 和受控联网指南](docs/EXTENSIONS.md)
+- [实验结果及复现命令](docs/EXPERIMENTS.zh-CN.md)
+- [工具调用策略 A/B 实验协议](experiments/notes/TOOL_POLICY_AB.md)
+
+## 开源许可
+
+[MIT](LICENSE)
