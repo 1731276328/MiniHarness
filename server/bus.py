@@ -35,22 +35,48 @@ class SSEEventBus:
     def __init__(self) -> None:
         self._subscribers: dict[str, set[asyncio.Queue[dict[str, Any] | None]]] = {}
         self._history: dict[str, list[dict[str, Any]]] = {}
+        self._live_models: dict[str, dict[str, Any]] = {}
 
-    def publish(self, run_id: str, event_name: str, data: dict[str, Any]) -> None:
+    def publish(self, run_id: str, event_name: str, data: dict[str, Any], *, remember: bool = True) -> None:
         envelope = {
             "event": event_name,
             "data": data,
             "timestamp": _utc_now_iso(),
         }
-        self._history.setdefault(run_id, []).append(envelope)
+        if remember:
+            self._history.setdefault(run_id, []).append(envelope)
         for queue in list(self._subscribers.get(run_id, ())):
             try:
                 queue.put_nowait(envelope)
             except asyncio.QueueFull:
                 pass
 
+    def live_model(self, run_id: str) -> dict[str, Any] | None:
+        snapshot = self._live_models.get(run_id)
+        return dict(snapshot) if snapshot is not None else None
+
+    def clear_live_model(self, run_id: str) -> None:
+        self._live_models.pop(run_id, None)
+
+    def publish_model(self, run_id: str, event: str, snapshot: dict[str, Any]) -> None:
+        if event == "model.reset":
+            current = self._live_models.get(run_id)
+            if current and current["attempt_id"] == snapshot["attempt_id"]:
+                self.clear_live_model(run_id)
+        elif event == "model.start":
+            self._live_models[run_id] = dict(snapshot)
+        else:
+            current = self._live_models.get(run_id)
+            if current is not None and current["attempt_id"] == snapshot["attempt_id"]:
+                self._live_models[run_id] = {**current, **snapshot}
+            else:
+                self._live_models[run_id] = dict(snapshot)
+        # Transient snapshots are not appended to persistent traces or history.
+        self.publish(run_id, event, snapshot, remember=False)
+
     def close_run(self, run_id: str) -> None:
         """Signal active SSE streams for ``run_id`` to end cleanly."""
+        self.clear_live_model(run_id)
         for queue in list(self._subscribers.get(run_id, ())):
             try:
                 queue.put_nowait(None)
@@ -71,6 +97,7 @@ class SSEEventBus:
 
     def clear_history(self, run_id: str) -> None:
         self._history.pop(run_id, None)
+        self.clear_live_model(run_id)
 
 
 def format_sse(event_name: str, payload: dict[str, Any]) -> str:
@@ -109,6 +136,8 @@ class SSEQueueTraceSink:
         return self._redactor.redact_value(serialized)
 
     def _publish(self, event: TraceEvent) -> None:
+        if event.event in (EventType.MODEL_GENERATE, EventType.RUN_END, EventType.RUN_START):
+            self._bus.clear_live_model(event.run_id)
         if self._on_event is not None:
             self._on_event(event)
         payload = event.model_dump(mode="json", exclude_none=True)
@@ -164,6 +193,7 @@ class SSEQueueTraceSink:
                 output_tokens=response.output_tokens,
                 cached_tokens=response.cached_tokens,
                 total_tokens=response.usage.total_tokens,
+                metadata={"usage_estimated": True} if response.usage_estimated else None,
                 messages=self._serialize_messages(messages),
                 tools=self._redactor.redact_value(tools),
                 content=self._redactor.redact_text(response.content)

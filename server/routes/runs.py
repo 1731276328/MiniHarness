@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 from typing import AsyncIterator
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from server.bus import format_sse
 from server.schemas import (
     ContextSnapshot,
     CreateRunRequest,
+    GlobalTokenUsage,
     InteractiveDecisionRequest,
     PinConstraintRequest,
     RenameRunRequest,
@@ -28,8 +29,11 @@ def _mgr(request: Request) -> SessionManager:
 
 
 @router.get("", response_model=list[RunListItem])
-async def list_runs(request: Request) -> list[RunListItem]:
-    return _mgr(request).list_runs()
+async def list_runs(
+    request: Request,
+    project_id: str | None = Query(default=None),
+) -> list[RunListItem]:
+    return _mgr(request).list_runs(project_id=project_id)
 
 
 @router.post("", response_model=RunDetailResponse, status_code=201)
@@ -43,6 +47,11 @@ async def create_run(payload: CreateRunRequest, request: Request) -> RunDetailRe
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+@router.get("/usage", response_model=GlobalTokenUsage)
+async def global_usage(request: Request) -> GlobalTokenUsage:
+    return _mgr(request).global_token_usage()
+
+
 @router.get("/{run_id}", response_model=RunDetailResponse)
 async def get_run(run_id: str, request: Request) -> RunDetailResponse:
     try:
@@ -54,9 +63,16 @@ async def get_run(run_id: str, request: Request) -> RunDetailResponse:
 @router.patch("/{run_id}", response_model=RunListItem)
 async def rename_run(run_id: str, payload: RenameRunRequest, request: Request) -> RunListItem:
     try:
-        return _mgr(request).rename_run(run_id, payload.title)
+        return _mgr(request).update_run_meta(
+            run_id,
+            title=payload.title,
+            project_id=payload.project_id,
+            clear_project=payload.clear_project,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/{run_id}")
@@ -137,16 +153,19 @@ async def stream_run(run_id: str, request: Request) -> StreamingResponse:
 
     async def event_generator() -> AsyncIterator[str]:
         try:
-            # 1. Immediately send current snapshot & already-recorded events so client never misses early events
-            yield format_sse("snapshot", detail.model_dump(mode="json"))
-
-            # If run already finished before subscribing, conclude stream cleanly
+            # Snapshot and subscription were captured synchronously. If the
+            # run finished before the generator starts, use the final snapshot.
             if not mgr.is_run_active(run_id) and not mgr.gate.has_pending(run_id):
-                yield format_sse(
-                    "stream.end",
-                    {"run_id": run_id, "status": detail.run.status},
-                )
+                current_detail = mgr.get_run_detail(run_id)
+                yield format_sse("snapshot", current_detail.model_dump(mode="json"))
+                yield format_sse("stream.end", {
+                    "run_id": run_id,
+                    "status": current_detail.run.status,
+                    "resumable": current_detail.run.resumable,
+                })
                 return
+
+            yield format_sse("snapshot", detail.model_dump(mode="json"))
 
             # 2. Stream live events until run closes or client disconnects
             while True:
@@ -157,6 +176,12 @@ async def stream_run(run_id: str, request: Request) -> StreamingResponse:
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
                     if not mgr.is_run_active(run_id) and not mgr.gate.has_pending(run_id):
+                        final_detail = mgr.get_run_detail(run_id)
+                        yield format_sse("stream.end", {
+                            "run_id": run_id,
+                            "status": final_detail.run.status,
+                            "resumable": final_detail.run.resumable,
+                        })
                         break
                     continue
 

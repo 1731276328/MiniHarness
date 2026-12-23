@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,7 +15,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 
 from harness.agent import Agent
-from harness.config import AgentConfig, ModelConfig, SandboxConfig, SandboxMode
+from harness.config import AgentConfig, ModelConfig, SandboxConfig, SandboxMode, upgrade_legacy_system_prompt
 from harness.context.budget import ContextBudget, TokenEstimator, measure_budget
 from harness.context.compaction import (
     CompactionStrategyType,
@@ -64,12 +65,18 @@ from server.schemas import (
     ContextSnapshot,
     CreateRunRequest,
     DesktopSettings,
+    GlobalTokenUsage,
     HarnessOptions,
+    ProjectCreateRequest,
+    ProjectItem,
+    ProjectUpdateRequest,
     RunDetailResponse,
     RunListItem,
     SettingsResponse,
     SettingsUpdateRequest,
 )
+
+from server.usage import TraceTokenUsage, read_trace_usage
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -95,6 +102,58 @@ ModelFactory = Callable[[ModelConfig], BaseModelAdapter]
 
 
 @dataclass
+class ProjectRecord:
+    """Persisted MiniHarness Project tying together workspace, instructions, and memory scope."""
+
+    project_id: str
+    name: str
+    workspace: str
+    description: str = ""
+    instructions: str = ""
+    color: str = "blue"
+    default_model: str | None = None
+    default_harness: HarnessOptions | None = None
+    created_at: str = field(default_factory=_utc_now_iso)
+    updated_at: str = field(default_factory=_utc_now_iso)
+
+    @property
+    def memory_scope(self) -> str:
+        return f"project:{self.project_id}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "project_id": self.project_id,
+            "name": self.name,
+            "workspace": self.workspace,
+            "description": self.description,
+            "instructions": self.instructions,
+            "color": self.color,
+            "default_model": self.default_model,
+            "default_harness": (
+                self.default_harness.model_dump(mode="json") if self.default_harness else None
+            ),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ProjectRecord:
+        raw_harness = data.get("default_harness")
+        return cls(
+            project_id=data["project_id"],
+            name=data.get("name") or "Untitled Project",
+            workspace=data.get("workspace", ""),
+            description=data.get("description", ""),
+            instructions=data.get("instructions", ""),
+            color=data.get("color", "blue"),
+            default_model=data.get("default_model"),
+            default_harness=HarnessOptions.model_validate(raw_harness) if raw_harness else None,
+            created_at=data.get("created_at") or _utc_now_iso(),
+            updated_at=data.get("updated_at") or _utc_now_iso(),
+        )
+
+
+@dataclass
 class RunMetaRecord:
     """Persisted metadata for a desktop run/session."""
 
@@ -107,6 +166,7 @@ class RunMetaRecord:
     harness: HarnessOptions
     created_at: str
     updated_at: str
+    project_id: str | None = None
     steps: int = 0
     tool_calls_count: int = 0
     total_tokens: int = 0
@@ -123,6 +183,7 @@ class RunMetaRecord:
             "title": self.title,
             "task": self.task,
             "status": self.status,
+            "project_id": self.project_id,
             "workspace": self.workspace,
             "model": self.model,
             "harness": self.harness.model_dump(mode="json"),
@@ -146,6 +207,7 @@ class RunMetaRecord:
             title=data.get("title") or _derive_title(data.get("task", "")),
             task=data.get("task", ""),
             status=data.get("status", RunStatus.COMPLETED.value),
+            project_id=data.get("project_id"),
             workspace=data.get("workspace", ""),
             model=data.get("model", ""),
             harness=HarnessOptions.model_validate(data.get("harness") or {}),
@@ -202,6 +264,7 @@ class SessionManager:
         self.checkpoint_db_path = self.data_dir / "checkpoints.db"
         self.settings_path = self.data_dir / "desktop_settings.json"
         self.runs_meta_path = self.data_dir / "runs_meta.json"
+        self.projects_path = self.data_dir / "projects.json"
 
         self.skills_dir = (
             Path(skills_dir) if skills_dir is not None else (REPO_ROOT / "skills")
@@ -226,9 +289,11 @@ class SessionManager:
             strategy=self.settings.harness.skill_strategy,
         )
 
+        self._projects: dict[str, ProjectRecord] = self._load_projects()
         self._runs: dict[str, RunMetaRecord] = self._load_runs_meta()
         self._active: dict[str, ActiveRunRuntime] = {}
         self._estimator = TokenEstimator()
+        self._usage_cache: dict[Path, tuple[tuple[int, int, int], TraceTokenUsage]] = {}
 
     def close(self) -> None:
         for run_id in list(self._active.keys()):
@@ -394,6 +459,120 @@ class SessionManager:
         return self.skill_registry
 
     # ------------------------------------------------------------------
+    # Projects persistence & CRUD
+    # ------------------------------------------------------------------
+
+    def _load_projects(self) -> dict[str, ProjectRecord]:
+        records: dict[str, ProjectRecord] = {}
+        if self.projects_path.is_file():
+            try:
+                raw = json.loads(self.projects_path.read_text(encoding="utf-8"))
+                for item in raw.values():
+                    rec = ProjectRecord.from_dict(item)
+                    records[rec.project_id] = rec
+            except Exception:
+                pass
+        return records
+
+    def _save_projects(self) -> None:
+        payload = {pid: rec.to_dict() for pid, rec in self._projects.items()}
+        self.projects_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    def _to_project_item(self, rec: ProjectRecord) -> ProjectItem:
+        run_count = sum(1 for r in self._runs.values() if r.project_id == rec.project_id)
+        return ProjectItem(
+            project_id=rec.project_id,
+            name=rec.name,
+            workspace=rec.workspace,
+            description=rec.description,
+            instructions=rec.instructions,
+            color=rec.color,  # type: ignore[arg-type]
+            memory_scope=rec.memory_scope,
+            default_model=rec.default_model,
+            default_harness=rec.default_harness,
+            run_count=run_count,
+            created_at=rec.created_at,
+            updated_at=rec.updated_at,
+        )
+
+    def list_projects(self) -> list[ProjectItem]:
+        items = [self._to_project_item(rec) for rec in self._projects.values()]
+        items.sort(key=lambda p: p.updated_at, reverse=True)
+        return items
+
+    def get_project(self, project_id: str) -> ProjectItem:
+        rec = self._projects.get(project_id)
+        if rec is None:
+            raise KeyError(f"Project '{project_id}' not found.")
+        return self._to_project_item(rec)
+
+    def create_project(self, req: ProjectCreateRequest) -> ProjectItem:
+        ws = Path(req.workspace).expanduser().resolve()
+        if not ws.is_dir():
+            raise ValueError(f"Workspace directory does not exist: {ws}")
+        now = _utc_now_iso()
+        rec = ProjectRecord(
+            project_id=f"proj_{uuid4().hex[:8]}",
+            name=req.name.strip(),
+            workspace=str(ws),
+            description=req.description.strip(),
+            instructions=req.instructions.strip(),
+            color=req.color,
+            default_model=req.default_model.strip() if req.default_model and req.default_model.strip() else None,
+            default_harness=req.default_harness,
+            created_at=now,
+            updated_at=now,
+        )
+        self._projects[rec.project_id] = rec
+        self._save_projects()
+        return self._to_project_item(rec)
+
+    def update_project(self, project_id: str, req: ProjectUpdateRequest) -> ProjectItem:
+        rec = self._projects.get(project_id)
+        if rec is None:
+            raise KeyError(f"Project '{project_id}' not found.")
+        if req.name is not None:
+            rec.name = req.name.strip()
+        if req.workspace is not None:
+            ws = Path(req.workspace).expanduser().resolve()
+            if not ws.is_dir():
+                raise ValueError(f"Workspace directory does not exist: {ws}")
+            rec.workspace = str(ws)
+        if req.description is not None:
+            rec.description = req.description.strip()
+        if req.instructions is not None:
+            rec.instructions = req.instructions.strip()
+        if req.color is not None:
+            rec.color = req.color
+        if req.clear_default_model:
+            rec.default_model = None
+        elif req.default_model is not None:
+            rec.default_model = req.default_model.strip() or None
+        if req.default_harness is not None:
+            rec.default_harness = req.default_harness
+        rec.updated_at = _utc_now_iso()
+        self._save_projects()
+        return self._to_project_item(rec)
+
+    def delete_project(self, project_id: str) -> bool:
+        removed = self._projects.pop(project_id, None) is not None
+        if not removed:
+            return False
+        # Preserve runs as standalone tasks when a project container is deleted
+        changed_runs = False
+        for r in self._runs.values():
+            if r.project_id == project_id:
+                r.project_id = None
+                changed_runs = True
+        if changed_runs:
+            self._save_runs_meta()
+        self._save_projects()
+        return True
+
+    # ------------------------------------------------------------------
     # Run metadata persistence
     # ------------------------------------------------------------------
 
@@ -437,6 +616,7 @@ class SessionManager:
             title=rec.title,
             task=rec.task,
             status=rec.status,
+            project_id=rec.project_id,
             workspace=rec.workspace,
             model=rec.model,
             steps=rec.steps,
@@ -448,7 +628,7 @@ class SessionManager:
             has_pending_interaction=self.gate.has_pending(rec.run_id),
         )
 
-    def list_runs(self) -> list[RunListItem]:
+    def list_runs(self, *, project_id: str | None = None) -> list[RunListItem]:
         # Also surface runs that only exist in checkpoint_store (e.g. from CLI/tests)
         for cp in self.checkpoint_store.list_runs():
             rid = cp["run_id"]
@@ -466,9 +646,57 @@ class SessionManager:
                     steps=int(cp.get("step", 0)),
                     total_tokens=int(cp.get("total_tokens", 0)),
                 )
-        items = [self._to_run_list_item(rec) for rec in self._runs.values()]
+        items = [
+            self._to_run_list_item(rec)
+            for rec in self._runs.values()
+            if project_id is None or rec.project_id == project_id
+        ]
         items.sort(key=lambda r: r.updated_at, reverse=True)
         return items
+
+    def global_token_usage(self) -> GlobalTokenUsage:
+        """Count each model.generate once across turns/resumes and all projects.
+
+        Cache unchanged trace files. For older conversations with no usable
+        model events, report their stored total without inventing a breakdown.
+        """
+        result = GlobalTokenUsage()
+        runs = self.list_runs()
+        result.conversation_count = len(runs)
+        paths: set[Path] = set()
+        for run in runs:
+            path = self._trace_path(run.run_id)
+            paths.add(path)
+            usage = TraceTokenUsage()
+            try:
+                stat = path.stat()
+                signature = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+                cached = self._usage_cache.get(path)
+                if cached and cached[0] == signature:
+                    usage = cached[1]
+                else:
+                    usage = read_trace_usage(path)
+                    self._usage_cache[path] = (signature, usage)
+            except FileNotFoundError:
+                self._usage_cache.pop(path, None)
+            except (OSError, UnicodeError):
+                usage.incomplete = True
+            if usage.incomplete:
+                result.incomplete_runs += 1
+            if usage.model_calls:
+                result.total_tokens += usage.total_tokens
+                result.input_tokens += usage.input_tokens
+                result.output_tokens += usage.output_tokens
+                result.cached_tokens += usage.cached_tokens
+                result.unclassified_tokens += usage.unclassified_tokens
+                result.model_calls += usage.model_calls
+                result.estimated_calls += usage.estimated_calls
+            elif run.total_tokens:
+                result.total_tokens += run.total_tokens
+                result.unclassified_tokens += run.total_tokens
+                result.fallback_runs += 1
+        self._usage_cache = {path: item for path, item in self._usage_cache.items() if path in paths}
+        return result
 
     def get_run_detail(self, run_id: str) -> RunDetailResponse:
         rec = self._runs.get(run_id)
@@ -511,15 +739,34 @@ class SessionManager:
             pending_interactions=self.gate.pending_for_run(run_id),
             touched_files=list(rec.touched_files),
             sandbox_backend=rec.sandbox_backend,
+            live_model=self.bus.live_model(run_id),
             output=rec.output,
             error=rec.error,
         )
 
     def rename_run(self, run_id: str, title: str) -> RunListItem:
+        return self.update_run_meta(run_id, title=title)
+
+    def update_run_meta(
+        self,
+        run_id: str,
+        *,
+        title: str | None = None,
+        project_id: str | None = None,
+        clear_project: bool = False,
+    ) -> RunListItem:
         rec = self._runs.get(run_id)
         if rec is None:
             raise KeyError(f"Run '{run_id}' not found.")
-        rec.title = title.strip()
+        if title is not None and title.strip():
+            rec.title = title.strip()
+        if clear_project:
+            rec.project_id = None
+        elif project_id is not None:
+            if project_id not in self._projects:
+                raise ValueError(f"Project '{project_id}' not found.")
+            rec.project_id = project_id
+            rec.workspace = self._projects[project_id].workspace
         rec.updated_at = _utc_now_iso()
         self._save_runs_meta()
         return self._to_run_list_item(rec)
@@ -607,6 +854,13 @@ class SessionManager:
         rec.sandbox_backend = sandbox_backend.name
 
         agent_cfg = AgentConfig(max_steps=opts.max_steps, workspace=workspace)
+        project = self._projects.get(rec.project_id) if rec.project_id else None
+        if project is not None and project.instructions.strip():
+            agent_cfg.system_prompt = (
+                f"{agent_cfg.system_prompt}\n\n"
+                f"[Project Instructions — {project.name}]\n"
+                f"{project.instructions.strip()}"
+            )
         registry = create_builtin_registry(
             workspace=workspace,
             sandbox_config=sandbox_cfg,
@@ -625,13 +879,15 @@ class SessionManager:
             )
             registry.register(context_manager.make_retrieve_tool())
 
-        # Phase 4: Memory
+        # Phase 4: Memory (automatically scoped to project + global when inside a Project)
         observable_memory: ObservableMemoryStore | None = None
         if opts.memory_enabled and opts.memory_strategy != MemoryRetrievalStrategy.NONE:
+            mem_scope = project.memory_scope if project is not None else "global"
             retriever = MemoryRetriever(
                 self.memory_store,
                 strategy=opts.memory_strategy,
                 top_k=opts.memory_top_k,
+                scope=mem_scope,
             )
             registry.register(SaveMemoryTool(self.memory_store))
             registry.register(SearchMemoryTool(retriever))
@@ -718,9 +974,44 @@ class SessionManager:
         )
 
         agent_holder: dict[str, Agent] = {}
+        stream_parts: list[str] = []
+        stream_revision = 0
+        last_emit = 0.0
+
+        def _on_model_stream(rid: str, step: int, event: str, payload: dict[str, Any]) -> None:
+            nonlocal stream_revision, last_emit
+            attempt_id = payload["attempt_id"]
+            if event == "model.start":
+                stream_parts.clear()
+                stream_revision = 0
+                last_emit = 0.0
+            elif event == "model.delta":
+                stream_parts.append(payload["delta"])
+                stream_revision += 1
+                now = time.monotonic()
+                # Batch very fast chunks, while keeping the first visible chunk immediate.
+                if last_emit and now - last_emit < 0.04:
+                    return
+                last_emit = now
+            else:
+                stream_parts.clear()
+
+            snapshot = {
+                "run_id": rid,
+                "step": step,
+                "attempt_id": attempt_id,
+                "revision": stream_revision,
+                "content": redactor.redact_live_text("".join(stream_parts)),
+            }
+            if event == "model.start":
+                snapshot["messages"] = redactor.redact_value(payload["messages"])
+            self.bus.publish_model(rid, event, snapshot)
+
 
         def _on_trace_event(event: TraceEvent) -> None:
             rec.updated_at = event.timestamp
+            if event.event in (EventType.MODEL_GENERATE, EventType.RUN_END):
+                stream_parts.clear()
             if event.event == EventType.RUN_START:
                 ag = agent_holder.get("agent")
                 if ag is not None and ag.messages:
@@ -846,6 +1137,7 @@ class SessionManager:
             checkpoint_store=run_checkpoint_store,
             permission_policy=permission_policy,
             budget_guard=budget_guard,
+            model_stream_observer=_on_model_stream,
         )
         agent_holder["agent"] = agent
         return agent, context_manager, adapter, run_checkpoint_store
@@ -871,22 +1163,40 @@ class SessionManager:
                 rec.harness = req.harness
             rec.task = req.task
             rec.status = RunStatus.RUNNING.value
+            rec.output = None
             rec.error = None
             rec.updated_at = now
         else:
             run_id = f"run_{uuid4().hex[:8]}"
-            ws_str = req.workspace or self.settings.default_workspace
+            project = self._projects.get(req.project_id) if req.project_id else None
+            if req.project_id and project is None:
+                raise ValueError(f"Project '{req.project_id}' not found.")
+
+            ws_str = (
+                req.workspace
+                or (project.workspace if project is not None else None)
+                or self.settings.default_workspace
+            )
             ws_path = Path(ws_str).expanduser().resolve()
             if not ws_path.is_dir():
                 raise ValueError(f"Workspace directory does not exist: {ws_path}")
 
-            opts = req.harness or self.settings.harness.model_copy(deep=True)
-            model_name = req.model or self.settings.model
+            opts = (
+                req.harness
+                or (project.default_harness.model_copy(deep=True) if project and project.default_harness else None)
+                or self.settings.harness.model_copy(deep=True)
+            )
+            model_name = (
+                req.model
+                or (project.default_model if project and project.default_model else None)
+                or self.settings.model
+            )
             rec = RunMetaRecord(
                 run_id=run_id,
                 title=req.title.strip() if req.title else _derive_title(req.task),
                 task=req.task,
                 status=RunStatus.RUNNING.value,
+                project_id=project.project_id if project is not None else None,
                 workspace=str(ws_path),
                 model=model_name,
                 harness=opts,
@@ -900,6 +1210,9 @@ class SessionManager:
                 ),
             )
             self._runs[run_id] = rec
+            if project is not None:
+                project.updated_at = now
+                self._save_projects()
 
         if req.pinned_constraints:
             for c in req.pinned_constraints:
@@ -918,6 +1231,15 @@ class SessionManager:
             prev_state = self.checkpoint_store.load_state(run_id)
             if prev_state is not None and prev_state.messages:
                 agent.messages = list(prev_state.messages)
+                # A normal follow-up should use the revised default policy even
+                # when the conversation was started before the prompt upgrade.
+                # Do not rewrite interrupted-run checkpoints or custom prompts.
+                first = agent.messages[0]
+                if first.role == Role.SYSTEM and first.content is not None:
+                    upgraded = upgrade_legacy_system_prompt(first.content)
+                    if upgraded != first.content:
+                        agent.messages[0] = first.model_copy(update={"content": upgraded})
+
 
         self._save_runs_meta()
 

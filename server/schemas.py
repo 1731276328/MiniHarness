@@ -178,6 +178,53 @@ class FetchModelsResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Projects
+# ---------------------------------------------------------------------------
+
+
+class ProjectCreateRequest(BaseModel):
+    """Create a MiniHarness Project binding a WorkspaceGuard directory and project context."""
+
+    name: str = Field(..., min_length=1, max_length=120)
+    workspace: str = Field(..., min_length=1)
+    description: str = Field(default="", max_length=500)
+    instructions: str = Field(default="", max_length=8000)
+    color: Literal["blue", "purple", "green", "orange", "teal", "red"] = "blue"
+    default_model: str | None = None
+    default_harness: HarnessOptions | None = None
+
+
+class ProjectUpdateRequest(BaseModel):
+    """Partial update for an existing Project."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    workspace: str | None = Field(default=None, min_length=1)
+    description: str | None = Field(default=None, max_length=500)
+    instructions: str | None = Field(default=None, max_length=8000)
+    color: Literal["blue", "purple", "green", "orange", "teal", "red"] | None = None
+    default_model: str | None = None
+    clear_default_model: bool = False
+    default_harness: HarnessOptions | None = None
+
+
+class ProjectItem(BaseModel):
+    """Persisted Project summary returned to the desktop client."""
+
+    project_id: str
+    name: str
+    workspace: str
+    description: str = ""
+    instructions: str = ""
+    color: Literal["blue", "purple", "green", "orange", "teal", "red"] = "blue"
+    memory_scope: str
+    default_model: str | None = None
+    default_harness: HarnessOptions | None = None
+    run_count: int = 0
+    created_at: str
+    updated_at: str
+
+
+# ---------------------------------------------------------------------------
 # Runs, Execution Stream & Context Snapshots
 # ---------------------------------------------------------------------------
 
@@ -187,6 +234,7 @@ class CreateRunRequest(BaseModel):
 
     task: str = Field(..., min_length=1)
     title: str | None = None
+    project_id: str | None = None
     workspace: str | None = None
     model: str | None = None
     harness: HarnessOptions | None = None
@@ -197,7 +245,9 @@ class CreateRunRequest(BaseModel):
 
 
 class RenameRunRequest(BaseModel):
-    title: str = Field(..., min_length=1, max_length=200)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    project_id: str | None = None
+    clear_project: bool = False
 
 
 class PinConstraintRequest(BaseModel):
@@ -245,6 +295,7 @@ class RunListItem(BaseModel):
     title: str
     task: str
     status: str
+    project_id: str | None = None
     workspace: str
     model: str
     steps: int = 0
@@ -254,6 +305,32 @@ class RunListItem(BaseModel):
     updated_at: str
     resumable: bool = False
     has_pending_interaction: bool = False
+
+
+class GlobalTokenUsage(BaseModel):
+    """Observed usage across all retained local conversations."""
+
+    total_tokens: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    unclassified_tokens: int = 0
+    model_calls: int = 0
+    estimated_calls: int = 0
+    conversation_count: int = 0
+    fallback_runs: int = 0
+    incomplete_runs: int = 0
+
+
+class LiveModelSnapshot(BaseModel):
+    """Transient, cumulative, redacted content for one model attempt."""
+
+    run_id: str
+    step: int
+    attempt_id: str
+    revision: int
+    content: str
+    messages: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class RunDetailResponse(BaseModel):
@@ -267,6 +344,7 @@ class RunDetailResponse(BaseModel):
     pending_interactions: list[PendingInteraction] = Field(default_factory=list)
     touched_files: list[str] = Field(default_factory=list)
     sandbox_backend: str = "subprocess"
+    live_model: LiveModelSnapshot | None = None
     output: str | None = None
     error: str | None = None
 
@@ -446,6 +524,9 @@ __all__ = [
     "MemoryUpdateRequest",
     "PendingInteraction",
     "PinConstraintRequest",
+    "ProjectCreateRequest",
+    "ProjectItem",
+    "ProjectUpdateRequest",
     "PromptCacheReport",
     "ReconcileDecision",
     "RenameRunRequest",

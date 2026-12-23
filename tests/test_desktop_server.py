@@ -773,3 +773,192 @@ async def test_manual_skill_markdown_crud_and_path_guard(
         listing_after = (await client.get("/api/skills", headers=headers)).json()
         assert listing_after["skills"] == []
     app.state.manager.close()
+
+
+async def test_projects_crud_run_binding_and_instructions_injection(
+    tmp_path: Path,
+    workspace_dir: Path,
+    skills_root: Path,
+) -> None:
+    proj_ws = tmp_path / "alpha_project"
+    proj_ws.mkdir()
+    (proj_ws / "README.md").write_text("# Alpha Project\n", encoding="utf-8")
+
+    captured_system_prompts: list[str] = []
+
+    class CapturingModel(BaseModelAdapter):
+        async def generate(
+            self,
+            messages: list[Message],
+            tools: list[dict[str, Any]] | None = None,
+        ) -> ModelResponse:
+            if messages and messages[0].role.value == "system" and messages[0].content:
+                captured_system_prompts.append(messages[0].content)
+            return ModelResponse(
+                content="Checked Alpha Project.",
+                tool_calls=[],
+                input_tokens=60,
+                output_tokens=15,
+                finish_reason=FinishReason.STOP,
+                model="mock-alpha",
+            )
+
+    app = create_app(
+        data_dir=tmp_path / "data",
+        skills_dir=skills_root,
+        default_workspace=workspace_dir,
+        auth_token="tok",
+        model_factory=lambda _cfg: CapturingModel(),
+    )
+    headers = {"Authorization": "Bearer tok"}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Create Project
+        p_resp = await client.post(
+            "/api/projects",
+            headers=headers,
+            json={
+                "name": "Alpha",
+                "workspace": str(proj_ws),
+                "description": "Core analytics repo",
+                "instructions": "Always output metrics in SI units.",
+                "color": "purple",
+                "default_model": "mock-alpha",
+            },
+        )
+        assert p_resp.status_code == 201
+        project = p_resp.json()
+        pid = project["project_id"]
+        assert project["memory_scope"] == f"project:{pid}"
+        assert project["run_count"] == 0
+
+        # 2. Start a Run inside the Project (inherits workspace, model, and project instructions)
+        r_resp = await client.post(
+            "/api/runs",
+            headers=headers,
+            json={"task": "Inspect Alpha", "project_id": pid},
+        )
+        assert r_resp.status_code == 201
+        run_id = r_resp.json()["run"]["run_id"]
+        assert r_resp.json()["run"]["project_id"] == pid
+        assert r_resp.json()["run"]["workspace"] == str(proj_ws.resolve())
+        assert r_resp.json()["run"]["model"] == "mock-alpha"
+
+        for _ in range(40):
+            st = (await client.get(f"/api/runs/{run_id}", headers=headers)).json()["run"]["status"]
+            if st == "completed":
+                break
+            await asyncio.sleep(0.02)
+
+        assert captured_system_prompts
+        assert "Always output metrics in SI units." in captured_system_prompts[0]
+
+        # 3. Project run_count and filtered run listing reflect the bound run
+        proj_after = (await client.get(f"/api/projects/{pid}", headers=headers)).json()
+        assert proj_after["run_count"] == 1
+        scoped_runs = (await client.get("/api/runs", headers=headers, params={"project_id": pid})).json()
+        assert [r["run_id"] for r in scoped_runs] == [run_id]
+
+        # 4. Update Project name & delete Project (run stays preserved with project_id=None)
+        upd = await client.patch(
+            f"/api/projects/{pid}",
+            headers=headers,
+            json={"name": "Alpha v2"},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["name"] == "Alpha v2"
+
+        dele = await client.delete(f"/api/projects/{pid}", headers=headers)
+        assert dele.status_code == 200
+        run_after_del = (await client.get(f"/api/runs/{run_id}", headers=headers)).json()["run"]
+        assert run_after_del["project_id"] is None
+    app.state.manager.close()
+
+
+async def test_live_model_snapshot_trace_final_and_followup(
+    tmp_path: Path, workspace_dir: Path, skills_root: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live drafts are observable before completion, but not persisted as trace events."""
+    # The test exercises no sandboxed tools; use a mock backend without
+    # changing runtime fail-closed isolation policy on restricted CI hosts.
+    from unittest.mock import Mock
+    backend = Mock()
+    backend.name = "test"
+    monkeypatch.setattr("server.session_manager.create_sandbox", lambda _: backend)
+    gate = asyncio.Event()
+    first_delta = asyncio.Event()
+
+    class StreamingModel(ScriptedModelAdapter):
+        async def generate_stream(self, messages, tools=None, *, max_tokens=None, on_delta):
+            on_delta("你好")
+            first_delta.set()
+            await gate.wait()
+            on_delta("，世界")
+            return ModelResponse(
+                content="你好，世界", finish_reason=FinishReason.STOP, model="mock",
+                input_tokens=15, output_tokens=7,
+            )
+
+    app = create_app(
+        data_dir=tmp_path / "data", skills_dir=skills_root,
+        default_workspace=workspace_dir, auth_token="tok",
+        model_factory=lambda _: StreamingModel([]),
+    )
+    headers = {"Authorization": "Bearer tok"}
+    mgr = app.state.manager
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            create = await client.post("/api/runs", headers=headers, json={"task": "问候"})
+            assert create.status_code == 201
+            run_id = create.json()["run"]["run_id"]
+            await asyncio.wait_for(first_delta.wait(), 2)
+            live = (await client.get(f"/api/runs/{run_id}", headers=headers)).json()
+            assert live["run"]["status"] == "running"
+            assert live["live_model"]["content"] == "你好"
+            assert live["live_model"]["messages"][-1]["role"] == "user"
+            assert live["live_model"]["messages"][-1]["content"] == "问候"
+            assert not any(ev["event"] == "model.generate" for ev in live["events"])
+            assert not any(x["event"] == "model.delta" for x in mgr.bus._history[run_id])
+
+            # Reconnecting to the SSE route while the model is paused should
+            # return the partial snapshot, followed by the canonical final event.
+            response_task = asyncio.create_task(client.get(f"/api/runs/{run_id}/stream", headers=headers))
+            for _ in range(100):
+                if mgr.bus._subscribers.get(run_id):
+                    break
+                await asyncio.sleep(.01)
+            assert mgr.bus._subscribers.get(run_id)
+            gate.set()
+            response = await asyncio.wait_for(response_task, 5)
+            frames = _parse_sse_frames(response.text)
+            assert frames[0][0] == "snapshot"
+            assert frames[0][1]["live_model"]["content"] == "你好"
+            final = (await client.get(f"/api/runs/{run_id}", headers=headers)).json()
+            assert final["live_model"] is None
+            assert final["output"] == "你好，世界"
+            models = [e for e in final["events"] if e["event"] == "model.generate"]
+            assert len(models) == 1 and models[0]["content"] == "你好，世界"
+            assert any(name == "stream.end" for name, _ in frames)
+
+            # Same run ID, new turn: draft and final output must not reuse the prior attempt.
+            gate.clear()
+            first_delta.clear()
+            followup = await client.post("/api/runs", headers=headers, json={
+                "task": "再问候", "continue_run_id": run_id,
+            })
+            assert followup.status_code == 201
+            await asyncio.wait_for(first_delta.wait(), 2)
+            next_live = (await client.get(f"/api/runs/{run_id}", headers=headers)).json()
+            assert next_live["output"] is None
+            assert next_live["live_model"]["attempt_id"] != live["live_model"]["attempt_id"]
+            assert next_live["live_model"]["content"] == "你好"
+            stop = await client.post(f"/api/runs/{run_id}/stop", headers=headers)
+            assert stop.json()["stopped"]
+            await asyncio.wait_for(mgr._active[run_id].task, 5)
+            cancelled = (await client.get(f"/api/runs/{run_id}", headers=headers)).json()
+            assert cancelled["run"]["status"] == "cancelled"
+            assert cancelled["live_model"] is None
+            assert len([e for e in cancelled["events"] if e["event"] == "model.generate"]) == 1
+    finally:
+        gate.set()
+        mgr.close()
