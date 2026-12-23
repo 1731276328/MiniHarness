@@ -15,6 +15,7 @@ export const useMemoryStore = defineStore('memory', () => {
   const loading = ref(false)
   const searchQuery = ref('')
   const filterType = ref<MemoryType | ''>('')
+  const filterScope = ref<string>('')
   const includeInactive = ref(false)
 
   const selectedMemoryId = ref<string | null>(null)
@@ -29,6 +30,7 @@ export const useMemoryStore = defineStore('memory', () => {
       const resp = await api.listMemory({
         q: searchQuery.value.trim() || undefined,
         memory_type: filterType.value || undefined,
+        scope: filterScope.value.trim() || undefined,
         include_inactive: includeInactive.value,
       })
       items.value = resp.items
@@ -94,6 +96,7 @@ export const useMemoryStore = defineStore('memory', () => {
     loading,
     searchQuery,
     filterType,
+    filterScope,
     includeInactive,
     selectedMemoryId,
     selectedChain,

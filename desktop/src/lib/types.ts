@@ -234,11 +234,63 @@ export interface LoopDirectiveEvent {
   will_abort: boolean
 }
 
+export type ProjectColor = 'blue' | 'purple' | 'green' | 'orange' | 'teal' | 'red'
+
+export interface ProjectItem {
+  project_id: string
+  name: string
+  workspace: string
+  description: string
+  instructions: string
+  color: ProjectColor
+  memory_scope: string
+  default_model: string | null
+  default_harness: HarnessOptions | null
+  run_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectCreatePayload {
+  name: string
+  workspace: string
+  description?: string
+  instructions?: string
+  color?: ProjectColor
+  default_model?: string | null
+  default_harness?: HarnessOptions | null
+}
+
+export interface ProjectUpdatePayload {
+  name?: string
+  workspace?: string
+  description?: string
+  instructions?: string
+  color?: ProjectColor
+  default_model?: string | null
+  clear_default_model?: boolean
+  default_harness?: HarnessOptions | null
+}
+
+export interface GlobalTokenUsage {
+  total_tokens: number
+  input_tokens: number
+  output_tokens: number
+  cached_tokens: number
+  unclassified_tokens: number
+  model_calls: number
+  estimated_calls: number
+  conversation_count: number
+  fallback_runs: number
+  incomplete_runs: number
+}
+
 export interface RunListItem {
   run_id: string
   title: string
   task: string
   status: string
+  project_id: string | null
   workspace: string
   model: string
   steps: number
@@ -250,6 +302,15 @@ export interface RunListItem {
   has_pending_interaction: boolean
 }
 
+export interface LiveModelSnapshot {
+  run_id: string
+  step: number
+  attempt_id: string
+  revision: number
+  content: string
+  messages?: Array<Record<string, unknown>>
+}
+
 export interface RunDetailResponse {
   run: RunListItem
   harness: HarnessOptions
@@ -259,6 +320,7 @@ export interface RunDetailResponse {
   pending_interactions: PendingInteraction[]
   touched_files: string[]
   sandbox_backend: string
+  live_model?: LiveModelSnapshot | null
   output: string | null
   error: string | null
 }
@@ -266,6 +328,7 @@ export interface RunDetailResponse {
 export interface CreateRunPayload {
   task: string
   title?: string
+  project_id?: string | null
   workspace?: string
   model?: string
   harness?: HarnessOptions

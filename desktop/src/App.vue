@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { useSessionStore } from '@/stores/session'
+import { useProjectsStore } from '@/stores/projects'
 import { useInspectorStore } from '@/stores/inspector'
 import { useMemoryStore } from '@/stores/memory'
 import { useSkillsStore } from '@/stores/skills'
@@ -14,9 +15,11 @@ import CheckpointsView from '@/views/CheckpointsView.vue'
 import ToolApprovalSheet from '@/components/sheets/ToolApprovalSheet.vue'
 import ReconcileConflictSheet from '@/components/sheets/ReconcileConflictSheet.vue'
 import SettingsDialog from '@/components/sheets/SettingsDialog.vue'
+import ProjectDialog from '@/components/sheets/ProjectDialog.vue'
 
 const app = useAppStore()
 const session = useSessionStore()
+const projectsStore = useProjectsStore()
 const inspector = useInspectorStore()
 const memoryStore = useMemoryStore()
 const skillsStore = useSkillsStore()
@@ -26,6 +29,7 @@ onMounted(async () => {
   const ok = await app.bootstrap()
   if (ok) {
     await Promise.allSettled([
+      projectsStore.fetchProjects(),
       session.fetchRuns(),
       memoryStore.fetchMemories(),
       skillsStore.fetchSkills(),
@@ -44,8 +48,9 @@ onMounted(async () => {
     <CheckpointsView v-else-if="app.activeView === 'checkpoints'" />
   </AppShell>
 
-  <!-- Native Modal Sheets & Settings (⌘,) -->
+  <!-- Native Modal Sheets, Project Dialog & Settings (⌘,) -->
   <ToolApprovalSheet />
   <ReconcileConflictSheet />
   <SettingsDialog />
+  <ProjectDialog />
 </template>

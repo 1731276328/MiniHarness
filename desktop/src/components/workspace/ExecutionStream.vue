@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Lock, Sparkles, Unlock } from 'lucide-vue-next'
+import { Lock, Network, Sparkles, Unlock } from 'lucide-vue-next'
 import type { LoopDirectiveEvent, RunDetailResponse, TraceEvent } from '@/lib/types'
 import { useInspectorStore } from '@/stores/inspector'
 import { useSessionStore } from '@/stores/session'
@@ -24,6 +24,7 @@ interface TurnBlock {
   totalTokens: number
   stepItems: StepItem[]
   finalOutput: string | null
+  liveContent?: string
   isRunning: boolean
 }
 
@@ -69,6 +70,7 @@ const turns = computed<TurnBlock[]>(() => {
         totalTokens: props.detail.run.total_tokens,
         stepItems: [],
         finalOutput: props.detail.output,
+        liveContent: props.detail.live_model?.content,
         isRunning: props.detail.run.status === 'running',
       },
     ]
@@ -117,6 +119,11 @@ const turns = computed<TurnBlock[]>(() => {
       current.stepsCount = Math.max(current.stepsCount, ev.step)
       current.totalTokens += ev.total_tokens ?? 0
       current.totalDurationMs += ev.duration_ms ?? 0
+      current.stepItems.push({
+        kind: 'model',
+        id: `model-${ev.step}-${i}`,
+        modelEvent: ev,
+      })
       if (!ev.tool_calls?.length && ev.content) {
         current.finalOutput = ev.content
       }
@@ -197,6 +204,9 @@ const turns = computed<TurnBlock[]>(() => {
       })
     }
     current.isRunning = props.detail.run.status === 'running'
+    if (current.isRunning && props.detail.live_model) {
+      current.liveContent = props.detail.live_model.content
+    }
     result.push(current)
   }
 
@@ -228,7 +238,7 @@ function handleInspectEvent(ev: TraceEvent): void {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-[780px] px-6 py-5 space-y-6">
+  <div class="mx-auto w-full max-w-[830px] px-6 py-7 space-y-8">
     <!-- Memory & Skill Injection Pill (only shown when active in this run) -->
     <div v-if="memoryCount > 0 || skillNames.length > 0" class="flex justify-start">
       <button
@@ -255,8 +265,7 @@ function handleInspectEvent(ev: TraceEvent): void {
       <!-- User Message Card with Non-Compressible Constraint Lock -->
       <div class="group flex justify-end">
         <div
-          class="relative max-w-[85%] rounded-[12px] bg-[var(--bg-card)] px-4 py-3 text-[13px] leading-relaxed"
-          style="box-shadow: var(--shadow-card)"
+          class="mh-user-message relative max-w-[85%] px-4 py-3 text-[14px] leading-relaxed"
         >
           <div class="whitespace-pre-wrap break-words">{{ turn.userTask }}</div>
 
@@ -284,6 +293,11 @@ function handleInspectEvent(ev: TraceEvent): void {
         </div>
       </div>
 
+      <div class="flex items-center gap-2 text-[12px] font-medium text-[var(--text-secondary)]">
+        <div class="mh-brand-mark !w-7 !h-7 !rounded-[8px]"><Network class="h-4 w-4" :stroke-width="1.7" /></div>
+        <span>MiniHarness</span>
+      </div>
+
       <!-- Collapsible Agent Execution Steps -->
       <StepDisclosure
         v-if="turn.stepItems.length > 0 || turn.isRunning"
@@ -299,15 +313,15 @@ function handleInspectEvent(ev: TraceEvent): void {
 
       <!-- Final Assistant Answer -->
       <div
-        v-if="turn.finalOutput"
-        class="rounded-[12px] bg-[var(--bg-card)] px-4 py-3.5"
-        style="box-shadow: var(--shadow-card)"
+        v-if="turn.finalOutput || turn.liveContent"
+        class="mh-answer px-5 py-4"
       >
         <MarkdownRenderer
-          :content="turn.finalOutput"
+          :content="turn.liveContent || turn.finalOutput || ''"
           :known-files="knownWorkspaceFiles"
           @open-file="(path) => inspector.openWorkspaceFile(path)"
         />
+        <span v-if="turn.liveContent" class="inline-block w-1.5 h-3.5 rounded-sm bg-[var(--accent-blue)] animate-pulse" aria-label="Generating"></span>
       </div>
     </div>
 

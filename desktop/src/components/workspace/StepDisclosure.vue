@@ -34,8 +34,9 @@ export interface StepToolRow {
 }
 
 export interface StepItem {
-  kind: 'tool' | 'compaction' | 'loop' | 'error'
+  kind: 'model' | 'tool' | 'compaction' | 'loop' | 'error'
   id: string
+  modelEvent?: TraceEvent
   toolRow?: StepToolRow
   compactionEvent?: TraceEvent
   loopEvent?: LoopDirectiveEvent
@@ -120,11 +121,11 @@ function sandboxBadgeTone(label?: string): 'teal' | 'blue' | 'neutral' {
 </script>
 
 <template>
-  <div class="rounded-[10px] bg-[var(--bg-card)] hairline-all overflow-hidden" style="box-shadow: var(--shadow-card)">
+  <div class="mh-step-panel" :class="{ 'is-running': isRunning }">
     <!-- Collapsible Summary Header -->
     <button
       type="button"
-      class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-card-hover)] transition-colors cursor-pointer"
+      class="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-card-hover)] transition-colors cursor-pointer"
       @click="expanded = !expanded"
     >
       <div class="flex items-center gap-2 min-w-0">
@@ -138,7 +139,7 @@ function sandboxBadgeTone(label?: string): 'teal' | 'blue' | 'neutral' {
           {{ isRunning ? 'Executing Agent Loop…' : 'Execution Trajectory' }}
         </span>
       </div>
-      <span class="tabular-nums text-[11.5px] text-[var(--text-tertiary)] shrink-0">
+      <span class="tabular-nums text-[11.5px] text-[var(--text-tertiary)] min-w-0 text-right">
         {{ summaryText }}
       </span>
     </button>
@@ -156,9 +157,26 @@ function sandboxBadgeTone(label?: string): 'teal' | 'blue' | 'neutral' {
       </div>
 
       <template v-for="item in items" :key="item.id">
+        <button
+          v-if="item.kind === 'model' && item.modelEvent"
+          type="button"
+          class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer"
+          @click="emit('inspect-event', item.modelEvent)"
+        >
+          <span class="flex items-center gap-2 min-w-0 text-[11.5px]">
+            <Sparkles class="h-3.5 w-3.5 shrink-0 text-[var(--accent-purple)]" />
+            <span class="font-medium shrink-0">Model response</span>
+            <span class="truncate text-[var(--text-secondary)]">{{ item.modelEvent.model }}</span>
+          </span>
+          <span class="flex items-center gap-2 shrink-0 text-[11px] text-[var(--text-tertiary)]">
+            {{ item.modelEvent.finish_reason || 'Completed' }}
+            {{ formatDurationMs(item.modelEvent.duration_ms) }}
+          </span>
+        </button>
+
         <!-- Tool Call Row -->
         <button
-          v-if="item.kind === 'tool' && item.toolRow"
+          v-else-if="item.kind === 'tool' && item.toolRow"
           type="button"
           class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer"
           @click="emit('inspect-event', item.toolRow.event)"

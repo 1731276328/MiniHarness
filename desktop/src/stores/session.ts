@@ -5,6 +5,7 @@ import type {
   ContextSnapshot,
   CreateRunPayload,
   LoopDirectiveEvent,
+  LiveModelSnapshot,
   PendingInteraction,
   RunDetailResponse,
   RunListItem,
@@ -12,6 +13,7 @@ import type {
 } from '@/lib/types'
 import { useAppStore } from './app'
 import { useInspectorStore } from './inspector'
+import { useProjectsStore } from './projects'
 
 export const useSessionStore = defineStore('session', () => {
   const runs = ref<RunListItem[]>([])
@@ -25,6 +27,8 @@ export const useSessionStore = defineStore('session', () => {
   const errorBanner = ref<string | null>(null)
 
   let streamUnsubscribe: (() => void) | null = null
+  let streamGeneration = 0
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
   const activeRun = computed<RunListItem | null>(() => activeDetail.value?.run ?? null)
 
@@ -49,40 +53,12 @@ export const useSessionStore = defineStore('session', () => {
     )
   })
 
-  const filteredRuns = computed(() => {
-    const q = searchQuery.value.trim().toLowerCase()
-    if (!q) return runs.value
-    return runs.value.filter(
-      (r) =>
-        r.title.toLowerCase().includes(q) ||
-        r.task.toLowerCase().includes(q) ||
-        r.run_id.toLowerCase().includes(q),
-    )
-  })
-
-  const groupedRuns = computed(() => {
-    const now = new Date()
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-    const startOfYesterday = startOfToday - 86400 * 1000
-    const groups: Array<{ label: string; items: RunListItem[] }> = [
-      { label: 'Today', items: [] },
-      { label: 'Yesterday', items: [] },
-      { label: 'Earlier', items: [] },
-    ]
-    for (const item of filteredRuns.value) {
-      const ts = new Date(item.updated_at).getTime()
-      if (Number.isNaN(ts) || ts >= startOfToday) {
-        groups[0].items.push(item)
-      } else if (ts >= startOfYesterday) {
-        groups[1].items.push(item)
-      } else {
-        groups[2].items.push(item)
-      }
-    }
-    return groups.filter((g) => g.items.length > 0)
-  })
-
   function closeStream(): void {
+    streamGeneration++
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
     if (streamUnsubscribe) {
       streamUnsubscribe()
       streamUnsubscribe = null
@@ -123,8 +99,14 @@ export const useSessionStore = defineStore('session', () => {
     const app = useAppStore()
     app.setView('workspace')
 
+    const generation = streamGeneration
     const detail = await api.getRun(runId)
+    if (activeRunId.value !== runId || generation !== streamGeneration) return
     activeDetail.value = detail
+    const projectsStore = useProjectsStore()
+    if (projectsStore.activeProjectId !== (detail.run.project_id ?? null)) {
+      projectsStore.selectProject(detail.run.project_id ?? null, { preserveRunContext: true })
+    }
     if (detail.run.workspace) {
       app.currentWorkspace = detail.run.workspace
     }
@@ -143,26 +125,91 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  function attachStream(runId: string): void {
+  function attachStream(runId: string, retries = 0): void {
     closeStream()
+    const generation = streamGeneration
     const inspector = useInspectorStore()
+    const isCurrent = () => activeRunId.value === runId && streamGeneration === generation
+    let ended = false
+
+    async function reconcileStream(): Promise<void> {
+      if (!isCurrent()) return
+      try {
+        const fresh = await api.getRun(runId)
+        if (!isCurrent()) return
+        activeDetail.value = fresh
+        upsertRunListItem(fresh.run)
+        inspector.refreshWorkspaceFiles(fresh.run.workspace, runId)
+        if (!ended && (fresh.run.status === 'running' || fresh.pending_interactions.length)) {
+          scheduleReconnect()
+        } else if (!ended) {
+          errorBanner.value = null
+        }
+      } catch (err) {
+        if (isCurrent()) {
+          errorBanner.value = (err as Error).message
+          if (!ended) scheduleReconnect()
+        }
+      }
+    }
+
+    function scheduleReconnect(): void {
+      if (!isCurrent() || reconnectTimer !== null) return
+      if (retries >= 3) {
+        errorBanner.value = 'Live connection lost. Reopen this conversation to reconnect.'
+        return
+      }
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null
+        if (isCurrent()) attachStream(runId, retries + 1)
+      }, 400 * 2 ** retries)
+    }
 
     streamUnsubscribe = api.streamRun(runId, {
       onEvent: (eventName, raw) => {
-        if (activeRunId.value !== runId) return
+        if (!isCurrent()) return
         const data = raw as Record<string, unknown>
 
         if (eventName === 'snapshot') {
           const snap = data as unknown as RunDetailResponse
           activeDetail.value = snap
+          errorBanner.value = null
           upsertRunListItem(snap.run)
           return
         }
 
         if (!activeDetail.value) return
 
+        if (eventName === 'model.start' || eventName === 'model.delta') {
+          const live = data as unknown as LiveModelSnapshot
+          const current = activeDetail.value.live_model
+          if (live.run_id !== runId) return
+          if (eventName === 'model.start' || !current ||
+              (live.attempt_id === current.attempt_id && live.revision >= current.revision)) {
+            activeDetail.value.live_model = {
+              ...live,
+              messages: live.messages ?? (current?.attempt_id === live.attempt_id ? current.messages : undefined),
+            }
+          }
+          return
+        }
+
+        if (eventName === 'model.reset') {
+          if (activeDetail.value.live_model?.attempt_id === data.attempt_id) {
+            activeDetail.value.live_model = null
+          }
+          return
+        }
+
         if (eventName === 'trace') {
           const ev = data as unknown as TraceEvent
+          if (ev.event === 'model.generate' || ev.event === 'run.end' || ev.event === 'run.start') {
+            activeDetail.value.live_model = null
+          }
+          if (ev.event === 'run.start') {
+            activeDetail.value.run.status = 'running'
+            activeDetail.value.output = null
+          }
           const existing = activeDetail.value.events
           const isDup =
             existing.length > 0 &&
@@ -172,6 +219,7 @@ export const useSessionStore = defineStore('session', () => {
             existing[existing.length - 1].call_id === ev.call_id
           if (!isDup) {
             activeDetail.value.events = [...existing, ev]
+            activeDetail.value.run.updated_at = ev.timestamp
           }
           if (ev.event === 'step.start') {
             activeDetail.value.run.steps = Math.max(activeDetail.value.run.steps, ev.step)
@@ -243,7 +291,16 @@ export const useSessionStore = defineStore('session', () => {
           return
         }
 
+        if (eventName === 'run.error' || eventName === 'run.cancelled') {
+          activeDetail.value.live_model = null
+          if (typeof data.status === 'string') activeDetail.value.run.status = data.status
+          if (typeof data.error === 'string') activeDetail.value.error = data.error
+          upsertRunListItem(activeDetail.value.run)
+          return
+        }
+
         if (eventName === 'run.status' || eventName === 'stream.end') {
+          activeDetail.value.live_model = null
           if (typeof data.status === 'string') {
             activeDetail.value.run.status = data.status
           }
@@ -255,22 +312,19 @@ export const useSessionStore = defineStore('session', () => {
           }
           upsertRunListItem(activeDetail.value.run)
           if (eventName === 'stream.end') {
+            ended = true
             fetchRuns().catch(() => {})
-            api
-              .getRun(runId)
-              .then((fresh) => {
-                if (activeRunId.value === runId) {
-                  activeDetail.value = fresh
-                  upsertRunListItem(fresh.run)
-                  inspector.refreshWorkspaceFiles(fresh.run.workspace, runId)
-                }
-              })
-              .catch(() => {})
+            void reconcileStream()
           }
         }
       },
       onError: (err) => {
+        if (!isCurrent() || ended) return
         errorBanner.value = err.message
+        void reconcileStream()
+      },
+      onClose: () => {
+        if (!ended && isCurrent()) void reconcileStream()
       },
     })
   }
@@ -280,12 +334,16 @@ export const useSessionStore = defineStore('session', () => {
     if (!content || isSubmitting.value || isRunning.value) return
 
     const app = useAppStore()
+    const projectsStore = useProjectsStore()
     isSubmitting.value = true
+    closeStream()
+    useInspectorStore().selectedTraceEvent = null
     errorBanner.value = null
 
     try {
       const payload: CreateRunPayload = {
         task: content,
+        project_id: activeRunId.value ? undefined : projectsStore.activeProjectId,
         workspace: app.currentWorkspace || undefined,
         model: app.currentModel || undefined,
         harness: { ...app.harnessOptions },
@@ -300,6 +358,7 @@ export const useSessionStore = defineStore('session', () => {
       activeDetail.value = detail
       loopDirectives.value = []
       upsertRunListItem(detail.run)
+      projectsStore.fetchProjects().catch(() => {})
       attachStream(detail.run.run_id)
     } catch (err) {
       errorBanner.value = (err as Error).message
@@ -311,12 +370,22 @@ export const useSessionStore = defineStore('session', () => {
   async function resumeRunById(runId: string): Promise<void> {
     const app = useAppStore()
     app.setView('workspace')
+    closeStream()
+    useInspectorStore().selectedTraceEvent = null
     errorBanner.value = null
     try {
       const detail = await api.resumeRun(runId)
       activeRunId.value = detail.run.run_id
       activeDetail.value = detail
+      const projectsStore = useProjectsStore()
+      if (projectsStore.activeProjectId !== (detail.run.project_id ?? null)) {
+        projectsStore.selectProject(detail.run.project_id ?? null, { preserveRunContext: true })
+      }
+      app.currentWorkspace = detail.run.workspace
+      app.currentModel = detail.run.model
+      app.harnessOptions = { ...detail.harness }
       upsertRunListItem(detail.run)
+      useInspectorStore().refreshWorkspaceFiles(detail.run.workspace, detail.run.run_id)
       attachStream(detail.run.run_id)
     } catch (err) {
       errorBanner.value = (err as Error).message
@@ -341,12 +410,27 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  async function moveRunToProject(runId: string, projectId: string | null): Promise<void> {
+    const updated = await api.updateRunProject(runId, projectId)
+    upsertRunListItem(updated)
+    const projectsStore = useProjectsStore()
+    if (activeDetail.value && activeDetail.value.run.run_id === runId) {
+      activeDetail.value.run = updated
+      projectsStore.selectProject(updated.project_id ?? null, { preserveRunContext: true })
+      useAppStore().currentWorkspace = updated.workspace
+      useInspectorStore().refreshWorkspaceFiles(updated.workspace, runId)
+    }
+    await projectsStore.fetchProjects()
+  }
+
   async function deleteRun(runId: string): Promise<void> {
     await api.deleteRun(runId)
     runs.value = runs.value.filter((r) => r.run_id !== runId)
     if (activeRunId.value === runId) {
       startNewTask()
     }
+    const projectsStore = useProjectsStore()
+    projectsStore.fetchProjects().catch(() => {})
   }
 
   async function submitDecision(
@@ -395,7 +479,6 @@ export const useSessionStore = defineStore('session', () => {
     isResumable,
     pendingApproval,
     pendingReconcile,
-    groupedRuns,
     fetchRuns,
     selectRun,
     startNewTask,
@@ -404,6 +487,7 @@ export const useSessionStore = defineStore('session', () => {
     resumeActiveRun,
     stopActiveRun,
     renameRun,
+    moveRunToProject,
     deleteRun,
     submitDecision,
     toggleConstraintPin,

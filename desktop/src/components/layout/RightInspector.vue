@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   ArrowUpRight,
   ChevronDown,
@@ -37,7 +37,8 @@ const memoryStore = useMemoryStore()
 const skillsStore = useSkillsStore()
 const checkpointStore = useCheckpointStore()
 
-const showRawMessages = ref(false)
+const showRawMessages = ref(true)
+const traceScroll = ref<HTMLElement | null>(null)
 const expandedScript = ref<string | null>(null)
 
 const tabOptions: Array<{ value: WorkspaceInspectorTab; label: string }> = [
@@ -52,16 +53,72 @@ const cacheReport = computed(() => contextSnap.value?.cache_report ?? null)
 const structuredState = computed(() => contextSnap.value?.structured_state ?? null)
 
 const traceEvents = computed(() => session.activeDetail?.events ?? [])
+const liveModel = computed(() =>
+  inspector.selectedTraceEvent ? null : session.activeDetail?.live_model ?? null,
+)
 const inspectedEvent = computed(() => {
   if (inspector.selectedTraceEvent) return inspector.selectedTraceEvent
   const list = traceEvents.value
   for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i].event === 'tool.execute' || list[i].event === 'model.generate') {
+    const event = list[i].event
+    if (event === 'run.end' || event === 'model.generate' || event === 'tool.execute' ||
+        event === 'tool.call' || event === 'error' || event === 'run.start') {
       return list[i]
     }
   }
   return list[list.length - 1] ?? null
 })
+const requestModelEvent = computed(() => {
+  const event = inspectedEvent.value
+  if (event?.event === 'model.generate') return event
+  if (event?.event !== 'run.end') return null
+  const list = traceEvents.value
+  const endIndex = list.lastIndexOf(event)
+  for (let i = endIndex - 1; i >= 0; i--) {
+    if (list[i].event === 'run.start') break
+    if (list[i].event === 'model.generate') return list[i]
+  }
+  return null
+})
+
+const requestMessages = computed<Array<Record<string, unknown>>>(() => {
+  if (liveModel.value) {
+    return [
+      ...(liveModel.value.messages ?? []),
+      { role: 'assistant', content: liveModel.value.content, live_response: true },
+    ]
+  }
+  const model = requestModelEvent.value
+  if (!model) return inspectedEvent.value?.messages ?? []
+  // Display-only append: never mutate request messages or the persisted TraceEvent.
+  return [
+    ...(model.messages ?? []),
+    { role: 'assistant', content: model.content ?? '', tool_calls: model.tool_calls, generated_response: true },
+  ]
+})
+
+// Keep the appended assistant message visible in Follow latest mode. Respect
+// manual scrolling through earlier request messages during a live generation.
+watch(
+  () => ({
+    tab: inspector.activeTab,
+    expanded: showRawMessages.value,
+    selected: inspector.selectedTraceEvent,
+    attempt: liveModel.value?.attempt_id,
+    revision: liveModel.value?.revision,
+    completed: requestModelEvent.value?.timestamp,
+  }),
+  async (current, previous) => {
+    if (current.tab !== 'trace' || !current.expanded || current.selected) return
+    const el = traceScroll.value
+    const nearBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 100
+    const changedAttempt = current.attempt !== previous?.attempt || current.completed !== previous?.completed
+    if (!nearBottom && !changedAttempt && current.tab === previous?.tab &&
+        current.expanded === previous?.expanded && !previous?.selected) return
+    await nextTick()
+    if (traceScroll.value) traceScroll.value.scrollTop = traceScroll.value.scrollHeight
+  },
+)
 
 function formatJson(obj: unknown): string {
   try {
@@ -90,15 +147,12 @@ async function handleReveal(path: string | null | undefined): Promise<void> {
 </script>
 
 <template>
-  <aside class="w-[340px] shrink-0 h-full hairline-l bg-[var(--bg-card)] flex flex-col">
+  <aside class="mh-inspector w-[340px] shrink-0 h-full flex flex-col">
     <!-- WORKSPACE MODE: Segmented Inspector (Context | Trace | Files) -->
     <template v-if="app.activeView === 'workspace'">
-      <div class="p-2.5 hairline-b flex items-center justify-between gap-2 shrink-0">
-        <UiSegmentedControl
-          v-model="inspector.activeTab"
-          :options="tabOptions"
-          full-width
-        />
+      <div class="mh-inspector-header p-3 hairline-b shrink-0">
+        <div class="mb-3 flex items-center justify-between">
+          <span class="flex items-center gap-1.5 font-semibold text-[13px]"><Code2 class="h-4 w-4 text-[var(--accent-blue)]" /> Run Inspector</span>
         <button
           type="button"
           class="h-6 w-6 shrink-0 rounded-[6px] inline-flex items-center justify-center text-[var(--text-tertiary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -107,6 +161,8 @@ async function handleReveal(path: string | null | undefined): Promise<void> {
         >
           <X class="h-3.5 w-3.5" />
         </button>
+        </div>
+        <UiSegmentedControl v-model="inspector.activeTab" :options="tabOptions" full-width />
       </div>
 
       <!-- TAB 1: CONTEXT -->
@@ -294,9 +350,28 @@ async function handleReveal(path: string | null | undefined): Promise<void> {
       <!-- TAB 2: TRACE -->
       <div
         v-else-if="inspector.activeTab === 'trace'"
+        ref="traceScroll"
         class="flex-1 overflow-y-auto p-3.5 space-y-3"
       >
-        <div v-if="!inspectedEvent" class="py-12 text-center text-[12px] text-[var(--text-tertiary)]">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] text-[var(--text-tertiary)]">
+            {{ inspector.selectedTraceEvent ? 'Historical event' : 'Following latest' }}
+          </span>
+          <button
+            v-if="inspector.selectedTraceEvent"
+            type="button"
+            class="rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--accent-blue)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+            @click="inspector.selectedTraceEvent = null"
+          >Follow latest</button>
+        </div>
+        <div v-if="liveModel" class="space-y-2">
+          <div class="flex items-center gap-2 text-[12px] font-medium">
+            <span class="h-2 w-2 rounded-full bg-[var(--accent-blue)] animate-pulse"></span>
+            Generating · step {{ liveModel.step }}
+          </div>
+
+        </div>
+        <div v-else-if="!inspectedEvent" class="py-12 text-center text-[12px] text-[var(--text-tertiary)]">
           Click any tool call or step in the execution stream to inspect its full TraceEvent.
         </div>
 
@@ -357,6 +432,16 @@ async function handleReveal(path: string | null | undefined): Promise<void> {
             </div>
           </div>
 
+          <div v-if="inspectedEvent.finish_reason" class="text-[11px] text-[var(--text-secondary)]">
+            Finish: {{ inspectedEvent.finish_reason }}
+            <span v-if="inspectedEvent.metadata?.usage_estimated"> · estimated token usage</span>
+          </div>
+          <!-- Only show a separate final output if it differs from the appended assistant message. -->
+          <div v-if="inspectedEvent.output != null && inspectedEvent.output !== requestModelEvent?.content" class="space-y-1">
+            <div class="text-[11px] font-semibold text-[var(--text-secondary)]">Final Output</div>
+            <pre class="rounded-[8px] bg-[var(--bg-code)] p-2.5 font-mono-code text-[11px] whitespace-pre-wrap break-words hairline-all m-0">{{ inspectedEvent.output }}</pre>
+          </div>
+
           <!-- Error Alert -->
           <div
             v-if="inspectedEvent.error"
@@ -387,37 +472,45 @@ async function handleReveal(path: string | null | undefined): Promise<void> {
             <pre class="rounded-[8px] bg-[var(--bg-code)] p-2.5 font-mono-code text-[11px] max-h-[220px] overflow-auto hairline-all m-0">{{ formatJson(inspectedEvent.metadata) }}</pre>
           </div>
 
-          <!-- Raw Messages with context_zone tags -->
-          <div v-if="inspectedEvent.messages?.length" class="space-y-1.5">
-            <button
-              type="button"
-              class="flex items-center gap-1 text-[11.5px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-              @click="showRawMessages = !showRawMessages"
+        </template>
+
+        <!-- Request messages, followed by the response of this exact model attempt. -->
+        <div v-if="requestMessages.length" class="space-y-1.5">
+          <button
+            type="button"
+            class="flex items-center gap-1 text-[11.5px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            @click="showRawMessages = !showRawMessages"
+          >
+            <ChevronDown v-if="showRawMessages" class="h-3.5 w-3.5" />
+            <ChevronRight v-else class="h-3.5 w-3.5" />
+            Request Messages ({{ requestMessages.length }})
+          </button>
+          <div v-if="showRawMessages" class="space-y-1.5">
+            <div
+              v-for="(msg, mIdx) in requestMessages"
+              :key="mIdx"
+              class="rounded-[8px] bg-[var(--bg-subtle)]/60 p-2 text-[11px] hairline-all space-y-1"
             >
-              <ChevronDown v-if="showRawMessages" class="h-3.5 w-3.5" />
-              <ChevronRight v-else class="h-3.5 w-3.5" />
-              Raw Messages ({{ inspectedEvent.messages.length }})
-            </button>
-            <div v-if="showRawMessages" class="space-y-1.5">
-              <div
-                v-for="(msg, mIdx) in inspectedEvent.messages"
-                :key="mIdx"
-                class="rounded-[8px] bg-[var(--bg-subtle)]/60 p-2 text-[11px] hairline-all space-y-1"
-              >
-                <div class="flex items-center justify-between gap-1">
-                  <UiBadge tone="neutral">{{ String(msg.role || 'msg') }}</UiBadge>
-                  <UiBadge
-                    v-if="(msg.metadata as Record<string, unknown> | undefined)?.context_zone"
-                    tone="purple"
-                  >
-                    {{ String((msg.metadata as Record<string, unknown>).context_zone) }}
-                  </UiBadge>
-                </div>
-                <pre class="whitespace-pre-wrap break-words font-mono-code text-[10.5px] max-h-[120px] overflow-auto m-0 text-[var(--text-secondary)]">{{ String(msg.content || '(tool_calls)') }}</pre>
+              <div class="flex items-center justify-between gap-1">
+                <UiBadge :tone="msg.generated_response || msg.live_response ? 'blue' : 'neutral'">
+                  {{ String(msg.role || 'msg') }}
+                </UiBadge>
+                <UiBadge v-if="msg.live_response" tone="blue">Generating</UiBadge>
+                <span v-else-if="msg.generated_response" class="text-[10px] text-[var(--text-tertiary)]">Latest response</span>
+                <UiBadge
+                  v-else-if="(msg.metadata as Record<string, unknown> | undefined)?.context_zone"
+                  tone="purple"
+                >{{ String((msg.metadata as Record<string, unknown>).context_zone) }}</UiBadge>
               </div>
+              <pre
+                v-if="msg.content || msg.live_response"
+                class="whitespace-pre-wrap break-words font-mono-code text-[10.5px] overflow-auto m-0 text-[var(--text-secondary)]"
+                :class="msg.generated_response || msg.live_response ? '' : 'max-h-[120px]'"
+              >{{ String(msg.content || 'Waiting for model output…') }}</pre>
+              <pre v-if="msg.tool_calls && Array.isArray(msg.tool_calls) && msg.tool_calls.length" class="whitespace-pre-wrap break-words font-mono-code text-[10.5px] overflow-auto m-0 text-[var(--text-secondary)]">{{ formatJson(msg.tool_calls) }}</pre>
             </div>
           </div>
-        </template>
+        </div>
       </div>
 
       <!-- TAB 3: FILES -->

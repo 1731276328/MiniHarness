@@ -7,10 +7,14 @@ import type {
   ContextSnapshot,
   CreateRunPayload,
   FetchModelsResponse,
+  GlobalTokenUsage,
   MemoryChainResponse,
   MemoryEntry,
   MemoryListResponse,
   MemoryType,
+  ProjectCreatePayload,
+  ProjectItem,
+  ProjectUpdatePayload,
   RunDetailResponse,
   RunListItem,
   SettingsResponse,
@@ -100,9 +104,39 @@ export class DesktopApiClient {
     })
   }
 
+  // Projects
+  listProjects(): Promise<ProjectItem[]> {
+    return this.request<ProjectItem[]>('/api/projects')
+  }
+
+  createProject(payload: ProjectCreatePayload): Promise<ProjectItem> {
+    return this.request<ProjectItem>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  }
+
+  updateProject(projectId: string, payload: ProjectUpdatePayload): Promise<ProjectItem> {
+    return this.request<ProjectItem>(`/api/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+  }
+
+  deleteProject(projectId: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+    })
+  }
+
   // Runs
-  listRuns(): Promise<RunListItem[]> {
-    return this.request<RunListItem[]>('/api/runs')
+  listRuns(projectId?: string | null): Promise<RunListItem[]> {
+    const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''
+    return this.request<RunListItem[]>(`/api/runs${qs}`)
+  }
+
+  getGlobalTokenUsage(): Promise<GlobalTokenUsage> {
+    return this.request<GlobalTokenUsage>('/api/runs/usage')
   }
 
   createRun(payload: CreateRunPayload): Promise<RunDetailResponse> {
@@ -120,6 +154,15 @@ export class DesktopApiClient {
     return this.request<RunListItem>(`/api/runs/${encodeURIComponent(runId)}`, {
       method: 'PATCH',
       body: JSON.stringify({ title }),
+    })
+  }
+
+  updateRunProject(runId: string, projectId: string | null): Promise<RunListItem> {
+    return this.request<RunListItem>(`/api/runs/${encodeURIComponent(runId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(
+        projectId ? { project_id: projectId } : { clear_project: true },
+      ),
     })
   }
 

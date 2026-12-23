@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref, watch } from 'vue'
 import { Brain, Lock, Pencil, Plus, Search, Trash2 } from 'lucide-vue-next'
 import { useMemoryStore } from '@/stores/memory'
+import { useProjectsStore } from '@/stores/projects'
 import type { ConflictStrategy, MemoryEntry, MemoryType } from '@/lib/types'
 import { formatRelativeTime } from '@/lib/utils'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -11,6 +12,7 @@ import UiSwitch from '@/components/ui/UiSwitch.vue'
 import UiSegmentedControl from '@/components/ui/UiSegmentedControl.vue'
 
 const store = useMemoryStore()
+const projectsStore = useProjectsStore()
 
 const editorOpen = ref(false)
 const editingId = ref<string | null>(null)
@@ -37,7 +39,7 @@ const typeOptions = [
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 watch(
-  () => [store.searchQuery, store.filterType, store.includeInactive],
+  () => [store.searchQuery, store.filterType, store.filterScope, store.includeInactive],
   () => {
     if (searchTimer) clearTimeout(searchTimer)
     searchTimer = setTimeout(() => {
@@ -56,7 +58,7 @@ function openCreate(): void {
   form.memory_type = 'semantic'
   form.key = ''
   form.confidence = 0.85
-  form.scope = 'global'
+  form.scope = projectsStore.activeProject?.memory_scope || 'global'
   form.mutable = true
   form.conflict_strategy = 'newest_wins'
   formError.value = null
@@ -123,9 +125,9 @@ function typeTone(t: MemoryType): 'purple' | 'blue' | 'teal' | 'neutral' {
 </script>
 
 <template>
-  <div class="h-full flex flex-col overflow-hidden">
+  <div class="mh-library-view h-full flex flex-col overflow-hidden">
     <!-- Controls Header -->
-    <div class="px-6 py-4 hairline-b flex flex-wrap items-center justify-between gap-3 shrink-0">
+    <div class="mh-library-controls px-6 py-4 hairline-b flex flex-wrap items-center justify-between gap-3 shrink-0">
       <div class="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
         <div class="relative flex-1 max-w-[320px]">
           <Search
@@ -140,6 +142,29 @@ function typeTone(t: MemoryType): 'purple' | 'blue' | 'teal' | 'neutral' {
         </div>
 
         <UiSegmentedControl v-model="store.filterType" :options="typeOptions" />
+
+        <button
+          v-if="projectsStore.activeProject"
+          type="button"
+          class="h-7 rounded-[7px] px-2.5 text-[11.5px] font-medium transition-colors cursor-pointer hairline-all"
+          :class="
+            store.filterScope === projectsStore.activeProject.memory_scope
+              ? 'bg-[var(--accent-purple-soft)] text-[var(--accent-purple)]'
+              : 'bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          "
+          @click="
+            store.filterScope =
+              store.filterScope === projectsStore.activeProject!.memory_scope
+                ? ''
+                : projectsStore.activeProject!.memory_scope
+          "
+        >
+          {{
+            store.filterScope === projectsStore.activeProject.memory_scope
+              ? `Scope: ${projectsStore.activeProject.name}`
+              : `Filter: ${projectsStore.activeProject.name}`
+          }}
+        </button>
       </div>
 
       <div class="flex items-center gap-3">
