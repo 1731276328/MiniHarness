@@ -19,6 +19,9 @@ pub fn run() {
             if let Err(err) = state.start() {
                 eprintln!("[miniharness] Failed to start Python sidecar: {err}");
             }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_focus();
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

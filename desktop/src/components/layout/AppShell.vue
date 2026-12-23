@@ -4,6 +4,7 @@ import { AnimatePresence, Motion } from 'motion-v'
 import { useAppStore } from '@/stores/app'
 import { useSessionStore } from '@/stores/session'
 import { useInspectorStore } from '@/stores/inspector'
+import { isImeKeyboardEvent } from '@/lib/ime'
 import { APPLE_SPRING } from '@/lib/utils'
 import SidebarNav from './SidebarNav.vue'
 import UnifiedToolbar from './UnifiedToolbar.vue'
@@ -14,6 +15,7 @@ const session = useSessionStore()
 const inspector = useInspectorStore()
 
 function handleKeydown(ev: KeyboardEvent): void {
+  if (ev.defaultPrevented || isImeKeyboardEvent(ev)) return
   const meta = ev.metaKey || ev.ctrlKey
   const key = ev.key.toLowerCase()
 
@@ -73,7 +75,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-screen w-screen overflow-hidden flex bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+  <div class="mh-shell h-screen w-screen overflow-hidden flex text-[var(--text-primary)]">
     <!-- Left Navigation Sidebar (236px, collapsible) -->
     <AnimatePresence :initial="false">
       <Motion
@@ -104,16 +106,16 @@ onUnmounted(() => {
         </span>
         <button
           type="button"
-          class="shrink-0 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium bg-[var(--accent-red)] text-white cursor-pointer"
+          class="shrink-0 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium mh-danger text-white cursor-pointer"
           @click="app.reconnectBackend()"
         >
           Reconnect
         </button>
       </div>
 
-      <div class="flex-1 min-h-0 flex overflow-hidden">
+      <div class="flex-1 min-h-0 flex overflow-hidden gap-2 px-2 pb-2">
         <!-- Center Primary Canvas -->
-        <main class="flex-1 min-w-0 h-full overflow-hidden flex flex-col bg-[var(--bg-canvas)]">
+        <main class="mh-main flex-1 min-w-0 h-full overflow-hidden flex flex-col">
           <slot />
         </main>
 

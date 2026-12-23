@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import {
   ArrowUp,
   FolderOpen,
@@ -12,30 +12,44 @@ import {
 import { Motion } from 'motion-v'
 import { useAppStore } from '@/stores/app'
 import { useSessionStore } from '@/stores/session'
+import { createComposerInput } from '@/lib/composerInput'
 import { APPLE_SPRING, shortenPath } from '@/lib/utils'
 import UiPopover from '@/components/ui/UiPopover.vue'
 import UiSwitch from '@/components/ui/UiSwitch.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import ModelControls from './ModelControls.vue'
 
 const app = useAppStore()
 const session = useSessionStore()
 const harnessPopoverOpen = ref(false)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 
-function handleKeydown(ev: KeyboardEvent): void {
-  // Let the textarea insert a newline and let IMEs confirm candidates normally.
-  if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.keyCode === 229) return
+const composerInput = createComposerInput({
+  element: () => textareaRef.value,
+  readDraft: () => session.draftPrompt,
+  writeDraft: (value) => { session.draftPrompt = value },
+  resize: (element) => {
+    element.style.height = 'auto'
+    element.style.height = `${Math.min(element.scrollHeight, 180)}px`
+  },
+})
 
+onMounted(composerInput.syncExternalDraft)
+onBeforeUnmount(composerInput.dispose)
+watch(() => session.draftPrompt, composerInput.syncExternalDraft, { flush: 'post' })
+
+function handleKeydown(ev: KeyboardEvent): void {
+  // Leave candidate confirmation and Shift+Enter entirely to the native editor.
+  if (!composerInput.isSendKey(ev)) return
   ev.preventDefault()
-  if (ev.repeat || session.isRunning || session.isSubmitting || !app.backendConnected || !session.draftPrompt.trim()) return
-  session.sendTask()
+  if (ev.repeat) return
+  handleSend()
 }
 
-function autoResize(): void {
-  const el = textareaRef.value
-  if (!el) return
-  el.style.height = 'auto'
-  el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+function handleSend(): void {
+  if (session.isRunning || session.isSubmitting || !app.backendConnected) return
+  const text = composerInput.submitText()
+  if (text?.trim()) session.sendTask(text)
 }
 
 function handleMaxTokensInput(ev: Event): void {
@@ -52,7 +66,7 @@ function handleMaxTokensInput(ev: Event): void {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-[780px] px-6 pb-4 pt-2 shrink-0 space-y-2">
+  <div class="mh-composer-wrap mx-auto w-full max-w-[790px] px-6 pb-4 pt-2 shrink-0 space-y-2">
     <!-- Checkpoint Resume Banner -->
     <Motion
       v-if="session.isResumable"
@@ -74,36 +88,38 @@ function handleMaxTokensInput(ev: Event): void {
 
     <!-- Floating Glass Composer Card (14px radius) -->
     <div
-      class="glass-surface rounded-[14px] p-3 transition-shadow focus-within:ring-2 focus-within:ring-[var(--accent-blue)]/30"
-      style="box-shadow: var(--shadow-composer)"
+      class="mh-composer px-3.5 pt-3.5 pb-2.5"
     >
       <textarea
         ref="textareaRef"
-        v-model="session.draftPrompt"
         rows="2"
+        inputmode="text"
         :disabled="session.isRunning"
         :placeholder="
           session.activeRunId
-            ? 'Send a follow-up instruction… (Enter to send, Shift+Enter for a new line)'
-            : 'Describe a task for MiniHarness… (Enter to send, Shift+Enter for a new line)'
+            ? 'Send a follow-up instruction…'
+            : 'Describe a task…'
         "
         class="w-full resize-none bg-transparent text-[13px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] outline-none disabled:opacity-60"
         @keydown="handleKeydown"
-        @input="autoResize"
+        @input="composerInput.onInput"
+        @compositionstart="composerInput.onCompositionStart"
+        @compositionend="composerInput.onCompositionEnd"
+        @blur="composerInput.onBlur"
       />
 
       <!-- Bottom Subtle Control Bar -->
-      <div class="mt-2 flex items-center justify-between gap-2 pt-2 hairline-t">
-        <div class="flex items-center gap-1.5 min-w-0">
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+        <div class="mh-composer-controls flex flex-wrap items-center gap-1.5 min-w-0">
           <!-- Workspace indicator -->
           <button
             type="button"
-            class="flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer max-w-[190px]"
+            class="mh-composer-tool flex items-center gap-1 rounded-[8px] px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer max-w-[190px]"
             :title="app.currentWorkspace"
             @click="app.chooseWorkspace()"
           >
             <FolderOpen class="h-3 w-3 shrink-0" />
-            <span class="truncate font-mono-code text-[11px]">
+            <span class="mh-workspace-path truncate font-mono-code text-[11px]">
               {{ shortenPath(app.currentWorkspace) }}
             </span>
           </button>
@@ -111,7 +127,7 @@ function handleMaxTokensInput(ev: Event): void {
           <!-- Pin Constraint Lock -->
           <button
             type="button"
-            class="flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] transition-colors cursor-pointer"
+            class="mh-composer-tool flex items-center gap-1 rounded-[8px] px-2 py-1 text-[12px] transition-colors cursor-pointer"
             :class="
               session.draftPinMessage
                 ? 'bg-[var(--accent-orange-soft)] text-[var(--accent-orange)] font-medium'
@@ -135,11 +151,11 @@ function handleMaxTokensInput(ev: Event): void {
             <template #trigger>
               <button
                 type="button"
-                class="flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                class="mh-composer-tool flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <SlidersHorizontal class="h-3 w-3" />
                 <span>Harness</span>
-                <span class="text-[10.5px] text-[var(--text-tertiary)] font-mono-code">
+                <span class="mh-harness-strategy text-[10.5px] text-[var(--text-tertiary)] font-mono-code">
                   {{ app.harnessOptions.context_strategy }}
                 </span>
               </button>
@@ -279,11 +295,13 @@ function handleMaxTokensInput(ev: Event): void {
           </UiPopover>
         </div>
 
+        <div class="flex min-w-0 shrink-0 items-center gap-2 ml-auto">
+          <ModelControls />
         <!-- Send / Stop Button -->
         <button
           v-if="session.isRunning"
           type="button"
-          class="h-7 px-2.5 rounded-[8px] inline-flex items-center gap-1.5 text-[12px] font-medium text-white cursor-pointer transition-all hover:brightness-105"
+          class="shrink-0 h-8 px-2.5 rounded-[9px] inline-flex items-center gap-1.5 text-[12px] font-medium text-white cursor-pointer transition-all hover:brightness-105"
           style="background-color: var(--accent-red)"
           title="Stop execution (Esc)"
           @click="session.stopActiveRun()"
@@ -296,12 +314,13 @@ function handleMaxTokensInput(ev: Event): void {
           v-else
           type="button"
           :disabled="!session.draftPrompt.trim() || session.isSubmitting || !app.backendConnected"
-          class="h-7 w-7 rounded-[8px] inline-flex items-center justify-center bg-[var(--accent-blue)] text-white hover:brightness-105 active:brightness-95 disabled:opacity-35 transition-all cursor-pointer"
+          class="mh-primary mh-send shrink-0 inline-flex items-center justify-center text-white disabled:opacity-35 transition-all cursor-pointer"
           title="Send task (Enter)"
-          @click="session.sendTask()"
+          @click="handleSend"
         >
           <ArrowUp class="h-4 w-4" />
         </button>
+        </div>
       </div>
     </div>
   </div>

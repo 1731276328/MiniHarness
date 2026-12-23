@@ -10,7 +10,6 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
@@ -21,11 +20,12 @@
         "minHeight": 640,
         "resizable": true,
         "fullscreen": false,
+        "acceptFirstMouse": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "trafficLightPosition": {
           "x": 16,
-          "y": 26
+          "y": 18
         }
       }
     ],
