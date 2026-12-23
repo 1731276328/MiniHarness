@@ -86,6 +86,18 @@ class TraceRedactor:
                 result = pattern.sub(replacement, result)
         return result
 
+    def redact_live_text(self, text: str) -> str:
+        """Redact a cumulative draft, including a currently split known secret."""
+        # A known API key might be split over several model chunks. Do not
+        # publish its trailing partial prefix while waiting for the next chunk.
+        text = self.redact_text(text)
+        for literal in self._literal_secrets:
+            for length in range(min(len(text), len(literal) - 1), 0, -1):
+                if text.endswith(literal[:length]):
+                    text = text[:-length] + "[REDACTED:PARTIAL]"
+                    break
+        return self.redact_text(text)
+
     def redact_value(self, value: Any, *, key_hint: str | None = None) -> Any:
         """Recursively redact nested dicts, lists, and strings."""
         if key_hint and self.redact_secrets and self._is_sensitive_key(key_hint):

@@ -111,6 +111,7 @@ class ModelResponse(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int | None = None
+    usage_estimated: bool = False
     finish_reason: FinishReason = FinishReason.STOP
     raw_finish_reason: str | None = None
     model: str | None = None

@@ -128,6 +128,7 @@ class JSONLTraceRecorder:
                 output_tokens=response.output_tokens,
                 cached_tokens=response.cached_tokens,
                 total_tokens=response.usage.total_tokens,
+                metadata={"usage_estimated": True} if response.usage_estimated else None,
                 messages=self._serialize_messages(messages) if self._include_messages else None,
                 tools=self._redactor.redact_value(tools) if self._include_tool_schemas else None,
                 content=self._redactor.redact_text(response.content) if response.content is not None else None,

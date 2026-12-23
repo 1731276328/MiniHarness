@@ -8,7 +8,7 @@ through structural ``Protocol`` contracts in ``harness.interfaces`` (H-09).
 from __future__ import annotations
 
 import inspect
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from harness.config import AgentConfig
@@ -75,6 +75,7 @@ class Agent:
         checkpoint_store: StateCheckpointStore | None = None,
         permission_policy: ToolPermissionPolicy | None = None,
         budget_guard: RunBudgetGuard | None = None,
+        model_stream_observer: Callable[[str, int, str, dict[str, Any]], None] | None = None,
     ) -> None:
         self.model = model
         self.registry = registry
@@ -90,6 +91,7 @@ class Agent:
         self._checkpoint_store = checkpoint_store
         self._permission_policy = permission_policy
         self._budget_guard = budget_guard
+        self._model_stream_observer = model_stream_observer
         self._token_estimator = TokenEstimator()
         self.messages: list[Message] = []
         self.reset()
@@ -115,7 +117,30 @@ class Agent:
         tools: list[dict],
         *,
         max_tokens: int | None,
+        run_id: str,
+        step: int,
     ) -> ModelResponse:
+        # Only consumers opting into live events (desktop) use streaming.
+        # Scripted adapters and existing benchmarks retain generate().
+        stream = getattr(self.model, "generate_stream", None)
+        observer = self._model_stream_observer
+        if observer is not None and callable(stream):
+            attempt_id = uuid4().hex
+            observer(run_id, step, "model.start", {
+                "attempt_id": attempt_id,
+                "messages": [message.model_dump(mode="json", exclude_none=True) for message in request_messages],
+            })
+
+            def on_delta(text: str) -> None:
+                observer(run_id, step, "model.delta", {"attempt_id": attempt_id, "delta": text})
+
+            try:
+                return await stream(request_messages, tools, max_tokens=max_tokens, on_delta=on_delta)
+            except BaseException:
+                # CancelledError also clears live drafts. A retry creates a fresh
+                # attempt ID, and partial responses never enter self.messages/WAL.
+                observer(run_id, step, "model.reset", {"attempt_id": attempt_id})
+                raise
         if max_tokens is not None and self._model_accepts_max_tokens():
             return await self.model.generate(
                 messages=request_messages,
@@ -659,6 +684,7 @@ class Agent:
                             request_messages,
                             tools,
                             max_tokens=capped_max_tokens,
+                            run_id=run_id, step=step,
                         ),
                         on_recovery_event=lambda info: self._emit_recovery(run_id, step, info),
                     )
@@ -667,6 +693,7 @@ class Agent:
                         request_messages,
                         tools,
                         max_tokens=capped_max_tokens,
+                        run_id=run_id, step=step,
                     )
             except Exception as exc:
                 await self._persist_checkpoint(
