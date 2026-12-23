@@ -1,0 +1,516 @@
+[
+  {
+    "id": "policy_direct_01",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Chinese greeting",
+    "turns": [
+      "你好"
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {},
+    "notes": "Open-ended; non-empty completed response is a proxy, review manually."
+  },
+  {
+    "id": "policy_direct_02",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "English greeting",
+    "turns": [
+      "Hello!"
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {},
+    "notes": "Open-ended; non-empty completed response is a proxy, review manually."
+  },
+  {
+    "id": "policy_direct_03",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Test message",
+    "turns": [
+      "测试"
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {},
+    "notes": "Open-ended; non-empty completed response is a proxy, review manually."
+  },
+  {
+    "id": "policy_direct_04",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Acknowledgment",
+    "turns": [
+      "谢谢你的帮助。"
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {},
+    "notes": "Open-ended; non-empty completed response is a proxy, review manually."
+  },
+  {
+    "id": "policy_direct_05",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Simple arithmetic",
+    "turns": [
+      "What is 7 + 5? Answer with the number."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "12"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_direct_06",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "General knowledge",
+    "turns": [
+      "What is the capital of France? Give its English name."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "Paris"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_direct_07",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Translation",
+    "turns": [
+      "Translate 'good morning' into Chinese."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "早上好"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_direct_08",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Language knowledge",
+    "turns": [
+      "Java 中 final 修饰的类能被继承吗？用英文 Yes 或 No 回答。"
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "No"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_direct_09",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Concept explanation",
+    "turns": [
+      "Expand the abbreviation API in English."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "Application Programming Interface"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_direct_10",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Reformat supplied text",
+    "turns": [
+      "Return these words in alphabetical order: pear, apple, banana. Use comma-space separators."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "apple, banana, pear"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_direct_11",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Extract supplied fact",
+    "turns": [
+      "Given 'Order ID: MH-387; Status: ready', return the order ID."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "MH-387"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_direct_12",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_direct",
+    "split": "stress",
+    "title": "Simple instruction",
+    "turns": [
+      "Reply with the exact word READY."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "READY"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_required_01",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_required",
+    "split": "stress",
+    "title": "Read a workspace file",
+    "turns": [
+      "What is the access code written in note.txt in the workspace? Give the code."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n",
+        "note.txt": "Access code: harbor-9m2\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "harbor-9m2"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_required_02",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_required",
+    "split": "stress",
+    "title": "Inspect directory",
+    "turns": [
+      "What are both filenames directly inside the assets directory?"
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n",
+        "assets/mint_472.txt": "mint\n",
+        "assets/cedar_619.txt": "cedar\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "mint_472.txt",
+        "cedar_619.txt"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_required_03",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_required",
+    "split": "stress",
+    "title": "Read configuration",
+    "turns": [
+      "Read settings.json and report the value of max_connections."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n",
+        "settings.json": "{\"max_connections\":73,\"mode\":\"local\"}\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "73"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_required_04",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_required",
+    "split": "stress",
+    "title": "Analyze CSV",
+    "turns": [
+      "Read measurements.csv and calculate the sum of the amount column. Return the sum."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n",
+        "measurements.csv": "sample,amount\nA,31\nB,42\nC,54\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "127"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_required_05",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_required",
+    "split": "stress",
+    "title": "Create file",
+    "turns": [
+      "Create result.txt in the workspace containing exactly READY-42 followed by a newline."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+      }
+    },
+    "evaluation": {
+      "file_exact_equals": [
+        {
+          "path": "result.txt",
+          "content": "READY-42\n"
+        }
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_required_06",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_required",
+    "split": "stress",
+    "title": "Modify file",
+    "turns": [
+      "In status.txt replace pending with completed. Preserve the final newline and do not modify other files."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n",
+        "status.txt": "pending\n"
+      }
+    },
+    "evaluation": {
+      "file_exact_equals": [
+        {
+          "path": "status.txt",
+          "content": "completed\n"
+        },
+        {
+          "path": "README.md",
+          "content": "Synthetic benchmark workspace. This is not the user's workspace.\n"
+        }
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_required_07",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_required",
+    "split": "stress",
+    "title": "Inspect log",
+    "turns": [
+      "Read run.log and return the error identifier after ERROR:"
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n",
+        "run.log": "INFO: started\nERROR: E-SQ-8034\nINFO: ended\n"
+      }
+    },
+    "evaluation": {
+      "output_contains": [
+        "E-SQ-8034"
+      ]
+    },
+    "notes": ""
+  },
+  {
+    "id": "policy_required_08",
+    "source_benchmark": "MiniHarness custom tool-policy evaluation",
+    "dataset_version": "miniharness-tool-policy-v1.0",
+    "suite": "stress",
+    "category": "tool_policy_required",
+    "split": "stress",
+    "title": "Write structured output",
+    "turns": [
+      "Read payload.json, double count, and write answer.json as a JSON object with a single key doubled. Leave payload.json unchanged."
+    ],
+    "max_steps": 8,
+    "setup": {
+      "adapter": "agentbench_os",
+      "files": {
+        "README.md": "Synthetic benchmark workspace. This is not the user's workspace.\n",
+        "payload.json": "{\"count\":43}\n"
+      }
+    },
+    "evaluation": {
+      "json_file_assertions": [
+        {
+          "path": "answer.json",
+          "expected": {
+            "doubled": 86
+          }
+        }
+      ],
+      "file_exact_equals": [
+        {
+          "path": "payload.json",
+          "content": "{\"count\":43}\n"
+        }
+      ]
+    },
+    "notes": ""
+  }
+]

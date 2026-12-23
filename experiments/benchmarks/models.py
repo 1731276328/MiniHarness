@@ -32,6 +32,8 @@ class TaskCategory(StrEnum):
     STRESS_WRONG_MEMORY = "stress_wrong_memory"
     STRESS_SKILL_DISTRACTION = "stress_skill_distraction"
     STRESS_INTERRUPTION_RECOVERY = "stress_interruption_recovery"
+    TOOL_POLICY_DIRECT = "tool_policy_direct"
+    TOOL_POLICY_REQUIRED = "tool_policy_required"
 
 
 class BenchmarkTask(BaseModel):
@@ -85,6 +87,10 @@ class TrialResult(BaseModel):
     steps: int = 0
     tool_calls: int = 0
     invalid_tool_calls: int = 0
+    # Trace-derived counters; None denotes historical reports without these fields.
+    model_calls: int | None = None
+    requested_tool_calls: int | None = None
+    successful_tool_calls: int | None = None
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0

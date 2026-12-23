@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-DEFAULT_SYSTEM_PROMPT = (
+LEGACY_SYSTEM_PROMPT = (
     "You are MiniHarness, a careful and methodical general-purpose AI assistant.\n"
     "Use the provided tools to inspect the workspace, run calculations or code, "
     "and verify your work before presenting the final answer.\n"
@@ -18,6 +18,29 @@ DEFAULT_SYSTEM_PROMPT = (
     "- If a tool returns an error, inspect the error message and adjust your approach.\n"
     "- Once the task is verified and complete, provide a concise, clear final response."
 )
+
+
+# Keep the original prompt verbatim as the control for reproducible experiments.
+DEFAULT_SYSTEM_PROMPT = (
+    "You are MiniHarness, a careful general-purpose AI assistant.\n"
+    "- Tool use is optional. Answer greetings, explanations and self-contained questions directly.\n"
+    "- Use tools only for necessary information, file tasks, calculations, actions or verification. "
+    "Reuse results; avoid redundant calls and irrelevant workspace, memory or skill searches.\n"
+    "- Save memory only for durable relevant facts, preferences or procedures, not casual exchanges.\n"
+    "- Read files before assuming contents; keep file operations strictly within the assigned workspace.\n"
+    "- On tool error, inspect the error and adjust. Never claim unverified work.\n"
+    "- Give a clear, concise final answer."
+)
+
+
+def upgrade_legacy_system_prompt(prompt: str) -> str:
+    """Upgrade only the known legacy default, retaining saved project instructions."""
+    if prompt == LEGACY_SYSTEM_PROMPT:
+        return DEFAULT_SYSTEM_PROMPT
+    prefix = LEGACY_SYSTEM_PROMPT + "\n\n[Project Instructions — "
+    if prompt.startswith(prefix):
+        return DEFAULT_SYSTEM_PROMPT + prompt[len(LEGACY_SYSTEM_PROMPT):]
+    return prompt
 
 
 class SandboxMode(StrEnum):

@@ -223,3 +223,23 @@ miniharness-exp --config experiments/configs/v0_to_v4_progression.json --max-tot
 miniharness-exp --config experiments/configs/v4_ablations.json --max-total-cost 20.0
 miniharness-exp --analyze-failures experiments/results/live_public_v0_vs_v4/V0/summary.json --notes-dir experiments/notes
 ```
+
+
+### Tool-use prompt — controlled A/B experiment
+
+The application now defaults to on-demand tool use. The original prompt is retained
+for the A/B control and historical V0–V4 benchmark profiles (unless a task explicitly
+supplies its own prompt). The standalone experiment compares two V4 arms differing
+only in the system prompt on 12 direct-answer cases and 8 tool-required cases.
+
+```bash
+python -m experiments.runners.tool_policy --list
+python -m experiments.runners.tool_policy --limit-per-group 1 --repeats 1
+python -m experiments.runners.tool_policy --repeats 3 --max-run-tokens 16000
+```
+
+The last command runs 120 model-driven trials and requires a configured API.
+Results include matched-pair unnecessary-tool request rate, direct-answer quality
+and zero-tool success, required-task success, average response counts, tokens,
+and wall time. Per-arm limits and exact experiment snapshots are supported.
+See [the experiment protocol](experiments/notes/TOOL_POLICY_AB.md).

@@ -33,6 +33,7 @@ miniharness-context-exp = "experiments.runners.context_compaction:main"
 miniharness-memory-exp = "experiments.runners.memory_retrieval:main"
 miniharness-skill-bench = "experiments.runners.skill_scalability:main"
 miniharness-runtime-exp = "experiments.runners.runtime_reliability:main"
+miniharness-tool-policy-exp = "experiments.runners.tool_policy:main"
 
 [tool.setuptools]
 packages = [

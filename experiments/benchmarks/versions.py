@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from experiments.benchmarks.adapters.base import TaskEnvironment
 from experiments.benchmarks.models import BenchmarkTask
 from harness.agent import Agent
-from harness.config import AgentConfig
+from harness.config import AgentConfig, LEGACY_SYSTEM_PROMPT
 from harness.context import CompactionStrategyType, ContextBudget, HarnessContextManager
 from harness.interfaces import TraceSink
 from harness.memory import (
@@ -291,7 +291,7 @@ def build_agent_for_profile(
     agent_cfg = AgentConfig(
         max_steps=task.max_steps,
         workspace=workspace,
-        **({"system_prompt": task.system_prompt} if task.system_prompt else {}),
+        system_prompt=task.system_prompt if task.system_prompt is not None else LEGACY_SYSTEM_PROMPT,
     )
     agent = Agent(
         model=model,

@@ -143,6 +143,7 @@ class BenchmarkRunner:
         budget: BudgetConfig | None = None,
         extra_secret_values: list[str] | None = None,
         experiment_id: str | None = None,
+        disclaimer: str | None = None,
     ) -> None:
         self.model_factory = model_factory
         self.model_name = model_name
@@ -151,6 +152,7 @@ class BenchmarkRunner:
         self.sandbox_config = sandbox_config or SandboxConfig()
         self.budget = budget or BudgetConfig()
         self.extra_secret_values = extra_secret_values or []
+        self.disclaimer = disclaimer
         self.experiment_id = experiment_id or (
             f"{self.profile.name.lower()}_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         )
@@ -350,6 +352,13 @@ class BenchmarkRunner:
             steps=total_steps,
             tool_calls=total_tool_calls,
             invalid_tool_calls=trace_summary.invalid_tool_calls,
+            model_calls=trace_summary.model_calls,
+            requested_tool_calls=sum(
+                len(ev.tool_calls or []) for ev in recorder.events if ev.event == EventType.MODEL_GENERATE
+            ),
+            successful_tool_calls=sum(
+                ev.event == EventType.TOOL_EXECUTE and ev.status == "success" for ev in recorder.events
+            ),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cached_tokens=cached_tokens,
@@ -430,6 +439,7 @@ class BenchmarkRunner:
 
         return BaselineReport(
             experiment_id=self.experiment_id,
+            **({"disclaimer": self.disclaimer} if self.disclaimer is not None else {}),
             harness_version=self.profile.name,
             model=self.model_name,
             dataset_version=dataset_version,
@@ -481,7 +491,7 @@ def render_baseline_markdown(report: BaselineReport) -> str:
         "",
         "| Metric | Value |",
         "| --- | --- |",
-        f"| Harness Version | `{report.harness_version}` (minimal loop + JSONL trace only) |",
+        f"| Harness Version | `{report.harness_version}` |",
         f"| Model | `{report.model}` |",
         f"| Dataset Version | `{report.dataset_version}` |",
         f"| Suite / Split | `{report.suite}` / `{report.split_filter or 'all'}` |",

@@ -223,3 +223,30 @@ miniharness-exp --config experiments/configs/v0_to_v4_progression.json --max-tot
 miniharness-exp --config experiments/configs/v4_ablations.json --max-total-cost 20.0
 miniharness-exp --analyze-failures experiments/results/live_public_v0_vs_v4/V0/summary.json --notes-dir experiments/notes
 ```
+
+
+### 5. 工具按需调用 Prompt 对照实验（新）
+
+默认 System Prompt 已调整为按需调用工具，原始 Prompt 保留为实验对照组。
+既有 20 题公开适配集、8 题压力集及 V0–V4 版本实验仍使用原来的默认 Prompt（除非任务显式指定），避免与已有结果混淆。
+
+```bash
+# 仅查看数据集，不产生 API 调用
+python -m experiments.runners.tool_policy --list
+
+# 小规模真实模型试跑：每类 1 题 × 1 次 × 2 组 = 4 个任务运行
+python -m experiments.runners.tool_policy --limit-per-group 1 --repeats 1
+
+# 完整对照：20 题 × 3 次 × 2 组 = 120 个任务运行
+python -m experiments.runners.tool_policy --repeats 3 --max-run-tokens 16000
+```
+
+也可以在重新安装本项目的 CLI 后使用 `miniharness-tool-policy-exp`。
+两组固定 V4，唯一变化为 System Prompt；12 个无需工具的普通问答、8 个工具必需的工作区任务。
+每个任务/重复使用独立临时工作区及内存型 Memory、Checkpoint。结果保存为
+`experiments/results/tool_policy_<timestamp>/` 下的 `protocol.json`、`comparison.json`、
+`comparison.md` 与两组的原始 JSONL Trace。支持 `--max-arm-tokens`、`--max-arm-cost`（需配置 Token 单价）
+和 `--max-run-tokens`；累计上限在每个 Trial 前检查，可能超出一个 Trial。
+报告同时衡量不必要工具请求率、无工具的有效回答率、必需工具任务成功率和资源开销；
+开放式回答需人工复核，不将自定义任务报告为官方 Benchmark 分数。
+详见 [工具调用策略实验记录](experiments/notes/TOOL_POLICY_AB.md)。
