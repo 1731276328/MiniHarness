@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Lock, Network, Sparkles, Unlock } from 'lucide-vue-next'
+import { Lock, Sparkles, Unlock } from 'lucide-vue-next'
 import type { LoopDirectiveEvent, RunDetailResponse, TraceEvent } from '@/lib/types'
 import { useInspectorStore } from '@/stores/inspector'
 import { useSessionStore } from '@/stores/session'
 import MarkdownRenderer from '@/components/ui/MarkdownRenderer.vue'
+import BrandMark from '@/components/ui/BrandMark.vue'
 import StepDisclosure, { type StepItem } from './StepDisclosure.vue'
 
 const props = defineProps<{
@@ -294,7 +295,7 @@ function handleInspectEvent(ev: TraceEvent): void {
       </div>
 
       <div class="flex items-center gap-2 text-[12px] font-medium text-[var(--text-secondary)]">
-        <div class="mh-brand-mark !w-7 !h-7 !rounded-[8px]"><Network class="h-4 w-4" :stroke-width="1.7" /></div>
+        <div class="mh-brand-mark !w-7 !h-7 !rounded-[8px]"><BrandMark :size="19" /></div>
         <span>MiniHarness</span>
       </div>
 

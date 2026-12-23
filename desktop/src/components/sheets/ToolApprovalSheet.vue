@@ -22,6 +22,8 @@ const formattedArgs = computed(() => {
 })
 
 function sandboxLabel(backend: string): string {
+  if (backend === 'mcp') return 'External MCP Server'
+  if (backend === 'network') return 'Public Network Gateway'
   if (backend === 'docker') return 'Docker Isolated'
   if (backend === 'macos_sandbox') return 'macOS Seatbelt'
   return 'Local Subprocess'
@@ -67,6 +69,7 @@ async function decide(decision: 'deny' | 'allow_once' | 'allow_workspace'): Prom
         </UiBadge>
       </div>
 
+      <p v-if="sandboxBackend === 'mcp' || sandboxBackend === 'network'" class="text-[12px] text-[var(--text-secondary)]">These arguments may be sent to an external service. Review them before authorizing.</p>
       <div class="space-y-1">
         <div class="text-[11px] font-semibold text-[var(--text-secondary)]">
           Exact Arguments
@@ -92,6 +95,7 @@ async function decide(decision: 'deny' | 'allow_once' | 'allow_workspace'): Prom
           Allow Once
         </UiButton>
         <UiButton
+          v-if="sandboxBackend !== 'mcp' && sandboxBackend !== 'network'"
           variant="primary"
           size="md"
           :disabled="submitting"

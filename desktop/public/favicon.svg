@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e7ebf2"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#273042"/>
+      <stop offset="100%" stop-color="#141925"/>
+    </linearGradient>
+    <linearGradient id="cobalt" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1670eb"/>
+      <stop offset="50%" stop-color="#4ea0ff"/>
+      <stop offset="100%" stop-color="#1670eb"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14.5" fill="url(#bg)" stroke="#0f172a" stroke-opacity="0.12" stroke-width="1.5"/>
+  <!-- M/H Monogram Structure -->
+  <path d="M 15.5 14.5 H 23.5 C 24.6 14.5 25.5 15.4 25.5 16.5 V 47.5 C 25.5 48.6 24.6 49.5 23.5 49.5 H 15.5 C 14.4 49.5 13.5 48.6 13.5 47.5 V 16.5 C 13.5 15.4 14.4 14.5 15.5 14.5 Z" fill="url(#body)"/>
+  <path d="M 40.5 14.5 H 48.5 C 49.6 14.5 50.5 15.4 50.5 16.5 V 47.5 C 50.5 48.6 49.6 49.5 48.5 49.5 H 40.5 C 39.4 49.5 38.5 48.6 38.5 47.5 V 16.5 C 38.5 15.4 39.4 14.5 40.5 14.5 Z" fill="url(#body)"/>
+  <path d="M 23.5 17.5 L 32 26.5 L 40.5 17.5" fill="none" stroke="url(#body)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="24" y="38.2" width="16" height="5" rx="1.5" fill="url(#body)"/>
+  <!-- Cobalt Harness Conduit Loop -->
+  <rect x="16.5" y="27.2" width="31" height="9.2" rx="4.6" fill="#0d1320" fill-opacity="0.22"/>
+  <rect x="17.2" y="27.9" width="29.6" height="7.8" rx="3.9" fill="none" stroke="url(#cobalt)" stroke-width="2.6"/>
+  <circle cx="21.2" cy="31.8" r="2.0" fill="#4696ff"/>
+  <circle cx="42.8" cy="31.8" r="2.0" fill="#4696ff"/>
+  <!-- Coral-Vermilion Status LED -->
+  <circle cx="46.2" cy="18.8" r="2.2" fill="#e95824"/>
+</svg>

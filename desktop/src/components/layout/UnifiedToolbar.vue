@@ -51,6 +51,8 @@ const viewTitle = computed(() => {
       return 'Memory'
     case 'skills':
       return 'Skills'
+    case 'extensions':
+      return 'Extensions'
     case 'checkpoints':
       return 'Checkpoints'
     default:

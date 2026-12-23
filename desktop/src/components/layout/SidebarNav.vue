@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   ArrowUpRight, Brain, ChevronDown, ChevronRight, Folder, FolderOpen,
-  History, MoreHorizontal, Network, Pencil, Plus, Search, Settings, Package, Trash2,
+  History, MoreHorizontal, Pencil, Plus, Search, Settings, Store, Package, Trash2,
 } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useSessionStore } from '@/stores/session'
@@ -14,6 +14,7 @@ import { revealInFinder } from '@/lib/tauri'
 import { buildConversationTree } from '@/lib/conversationTree'
 import type { ProjectItem } from '@/lib/types'
 import UiPopover from '@/components/ui/UiPopover.vue'
+import BrandMark from '@/components/ui/BrandMark.vue'
 import ConversationRow from './ConversationRow.vue'
 import GlobalUsage from './GlobalUsage.vue'
 
@@ -95,7 +96,7 @@ function openHarnessSection(view: 'memory' | 'skills' | 'checkpoints'): void {
     <div data-tauri-drag-region class="h-[40px] shrink-0" />
     <div data-tauri-drag-region class="flex shrink-0 items-center gap-2.5 px-3 pb-3 pt-1">
       <div data-tauri-drag-region class="mh-brand-mark">
-        <Network class="h-4.5 w-4.5" :stroke-width="1.8" />
+        <BrandMark :size="21" />
       </div>
       <div data-tauri-drag-region class="min-w-0">
         <div data-tauri-drag-region class="text-[15px] leading-tight font-semibold tracking-[-0.03em]">MiniHarness</div>
@@ -180,6 +181,14 @@ function openHarnessSection(view: 'memory' | 'skills' | 'checkpoints'): void {
         <span class="tabular-nums text-[11px] text-[var(--text-tertiary)]">
           {{ skillsCount }}
         </span>
+      </button>
+
+      <button type="button"
+        class="mh-nav-row w-full flex items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer"
+        :class="app.activeView === 'extensions' ? 'bg-[var(--bg-selected)] text-[var(--accent-blue)] font-medium' : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'"
+        :aria-current="app.activeView === 'extensions' ? 'page' : undefined"
+        @click="app.setView('extensions')">
+        <Store class="h-4 w-4 text-[var(--text-secondary)]" /> Extensions
       </button>
 
       <button

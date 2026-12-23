@@ -478,3 +478,48 @@ export interface BackendConnectionInfo {
   ready: boolean
   error: string | null
 }
+
+export interface NetworkSettings {
+  mode: 'off' | 'ask' | 'public'
+  max_requests: number
+  timeout: number
+  max_bytes: number
+  search_provider: 'auto' | 'deepseek' | 'brave' | 'mcp'
+  fetch_provider: 'http' | 'deepseek'
+}
+
+export interface NetworkProviderStatus {
+  search_ready: Record<'deepseek' | 'brave', boolean>
+  fetch_ready: Record<'http' | 'deepseek', boolean>
+  active_search: 'deepseek' | 'brave' | null
+  active_fetch: 'http' | 'deepseek' | null
+}
+
+export interface MCPConfig {
+  id: string
+  name: string
+  transport: 'stdio' | 'streamable_http'
+  command: string
+  args: string[]
+  url: string
+  env: Record<string, string>
+  headers: Record<string, string>
+  enabled: boolean
+  trusted_local: boolean
+  permission: 'ask' | 'allow'
+  denied_tools: string[]
+}
+export interface MCPToolInfo { name: string; alias: string; description: string; input_schema: Record<string, unknown> }
+export interface MCPStatus { ok: boolean; message: string; tools: MCPToolInfo[] }
+export interface ExtensionCatalogItem {
+  id: string; kind: 'mcp' | 'skill' | 'network'; name: string; publisher: string; description: string
+  url?: string; config?: Partial<MCPConfig>
+}
+export interface ExtensionInventory {
+  network: NetworkSettings
+  network_status: NetworkProviderStatus
+  servers: { config: MCPConfig; status: MCPStatus | null }[]
+  catalog: ExtensionCatalogItem[]
+  skills: { name: string; description: string; enabled: boolean }[]
+}
+export interface SkillPreview { preview_id: string; sha256: string; name: string; url: string; resolved_url?: string; markdown: string }

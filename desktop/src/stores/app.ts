@@ -9,7 +9,7 @@ import type {
   SettingsUpdatePayload,
 } from '@/lib/types'
 
-export type NavView = 'workspace' | 'memory' | 'skills' | 'checkpoints'
+export type NavView = 'workspace' | 'memory' | 'skills' | 'checkpoints' | 'extensions'
 export type AppearanceMode = 'system' | 'light' | 'dark'
 
 const DEFAULT_HARNESS: HarnessOptions = {

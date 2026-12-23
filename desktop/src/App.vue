@@ -11,6 +11,7 @@ import AppShell from '@/components/layout/AppShell.vue'
 import TaskWorkspaceView from '@/views/TaskWorkspaceView.vue'
 import MemoryView from '@/views/MemoryView.vue'
 import SkillsView from '@/views/SkillsView.vue'
+import ExtensionsView from '@/views/ExtensionsView.vue'
 import CheckpointsView from '@/views/CheckpointsView.vue'
 import ToolApprovalSheet from '@/components/sheets/ToolApprovalSheet.vue'
 import ReconcileConflictSheet from '@/components/sheets/ReconcileConflictSheet.vue'
@@ -46,6 +47,7 @@ onMounted(async () => {
     <MemoryView v-else-if="app.activeView === 'memory'" />
     <SkillsView v-else-if="app.activeView === 'skills'" />
     <CheckpointsView v-else-if="app.activeView === 'checkpoints'" />
+    <ExtensionsView v-else-if="app.activeView === 'extensions'" />
   </AppShell>
 
   <!-- Native Modal Sheets, Project Dialog & Settings (⌘,) -->

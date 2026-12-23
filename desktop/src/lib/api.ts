@@ -7,6 +7,7 @@ import type {
   ContextSnapshot,
   CreateRunPayload,
   FetchModelsResponse,
+  ExtensionInventory, MCPConfig, MCPStatus, NetworkSettings, SkillPreview,
   GlobalTokenUsage,
   MemoryChainResponse,
   MemoryEntry,
@@ -66,6 +67,8 @@ export class DesktopApiClient {
         const body = await resp.json()
         if (body && typeof body.detail === 'string') {
           detail = body.detail
+        } else if (body && Array.isArray(body.detail)) {
+          detail = body.detail.map((entry: { msg?: string }) => entry.msg || 'Invalid input').join('; ')
         }
       } catch {
         // ignore JSON parse failure
@@ -102,6 +105,32 @@ export class DesktopApiClient {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
     })
+  }
+
+  // Extension market and MCP host
+  listExtensions(): Promise<ExtensionInventory> {
+    return this.request('/api/extensions')
+  }
+  updateNetwork(payload: NetworkSettings): Promise<NetworkSettings> {
+    return this.request('/api/extensions/network', { method: 'PUT', body: JSON.stringify(payload) })
+  }
+  saveMCP(payload: MCPConfig): Promise<MCPConfig> {
+    return this.request('/api/extensions/mcp/' + encodeURIComponent(payload.id), { method: 'PUT', body: JSON.stringify(payload) })
+  }
+  importMCP(payload: unknown): Promise<{ imported: string[] }> {
+    return this.request('/api/extensions/mcp/import', { method: 'POST', body: JSON.stringify(payload) })
+  }
+  testMCP(id: string): Promise<MCPStatus> {
+    return this.request('/api/extensions/mcp/' + encodeURIComponent(id) + '/test', { method: 'POST' })
+  }
+  deleteMCP(id: string): Promise<{ deleted: boolean }> {
+    return this.request('/api/extensions/mcp/' + encodeURIComponent(id), { method: 'DELETE' })
+  }
+  previewSkill(url: string): Promise<SkillPreview> {
+    return this.request('/api/extensions/skills/preview', { method: 'POST', body: JSON.stringify({ url }) })
+  }
+  installSkill(preview_id: string, sha256: string): Promise<{name: string; enabled: boolean}> {
+    return this.request('/api/extensions/skills/install', { method: 'POST', body: JSON.stringify({ preview_id, sha256 }) })
   }
 
   // Projects

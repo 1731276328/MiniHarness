@@ -291,6 +291,11 @@ export const useSessionStore = defineStore('session', () => {
           return
         }
 
+        if (eventName === 'extension.warning') {
+          errorBanner.value = String(data.message || 'An extension is unavailable.')
+          return
+        }
+
         if (eventName === 'run.error' || eventName === 'run.cancelled') {
           activeDetail.value.live_model = null
           if (typeof data.status === 'string') activeDetail.value.run.status = data.status
